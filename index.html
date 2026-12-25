@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ACES Start-Up Readings</title>
+<meta name="theme-color" content="#0b1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Start-Up">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#111820;--card:#1b2632;--tile:#111b25;--field:#101923;--ink:#e9eff5;--mute:#a8b8c8;--line:#354454;--edge:#536577;--blue:#234c75;--blue2:#1f6fc0;--red:#c62828;--green:#7ee2a8;--amber:#ffd180;--bad:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{position:sticky;top:0;z-index:5;background:#0b1117;border-bottom:1px solid var(--line);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;flex:1;color:#fff}
+.pill{padding:4px 10px;border-radius:12px;font-size:13px;font-weight:700;background:#303b46;color:#fff}
+.pill.on{background:#17613f}.pill.wait{background:#8a5a00}
+nav{display:flex;gap:4px;padding:8px 12px 0}
+nav button{flex:1;border-radius:8px 8px 0 0;background:#303b46;color:var(--mute);border:1px solid var(--line);border-bottom:0}
+nav button.on{background:var(--card);color:#fff;font-weight:700}
+main{padding:0 12px 40px}
+section{display:none;background:var(--card);border:1px solid var(--line);border-radius:0 0 12px 12px;padding:14px}
+section.on{display:block}
+button{font:inherit;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--edge);background:var(--blue);color:#fff;cursor:pointer}
+button.primary{background:var(--blue2);border-color:#4a9be8;font-weight:700}
+button.danger{background:var(--red);border-color:#ef5350}
+button:disabled{opacity:.45}
+input,select,textarea{font:inherit;font-size:16px;padding:10px;border:1px solid var(--edge);border-radius:8px;width:100%;background:var(--field);color:#fff}
+label{display:block;font-size:13px;color:#b8c9d8;margin:8px 0 4px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.big{background:var(--tile);border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.big .v{font-size:40px;font-weight:800;color:#fff;line-height:1.1}
+.big .f{font-size:15px;color:var(--mute)}
+.hv{color:var(--amber);font-weight:700}
+.hint{font-size:24px;font-weight:800;color:var(--amber);margin:4px 0 10px;line-height:1.2}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:middle}
+th{font-size:12px;color:var(--mute);font-weight:600}
+tr.cur td{background:var(--blue);color:#fff}
+td.val{font-size:19px;font-weight:800;color:#fff;white-space:nowrap}
+tr.got td.val{color:var(--green)}
+tr.skip td{color:var(--mute)}
+td .g{display:block;font-size:12px;color:var(--mute)}
+tr.cur td .g{color:#cfe3ff}
+.small{min-height:36px;padding:4px 10px;font-size:14px}
+.grp{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.grp div{background:var(--tile);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}
+.note{font-size:13px;color:var(--mute);margin:6px 0}
+.err{color:var(--bad);font-weight:700;margin:8px 0}
+.ok{color:var(--green);font-weight:700;margin:8px 0}
+pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;overflow-x:auto}
+.hist{border:1px solid var(--line);border-radius:10px;padding:10px;margin:10px 0;background:var(--tile)}
+.hist h3{margin:0 0 6px;font-size:16px;color:#fff}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bar button{flex:1 1 120px}
+.dstate{font-size:30px;font-weight:800;color:#fff;margin:6px 0}
+.dstate.r{color:var(--green)}.dstate.f{color:var(--bad)}
+.dtiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.dt{background:var(--tile);border-radius:10px;padding:8px 10px}.dt span{display:block;font-size:12px;color:var(--mute)}.dt b{font-size:20px;color:#fff}
+#devents{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;max-height:220px;overflow:auto;background:var(--tile);border-radius:8px;padding:8px;margin-top:8px}
+.unsupported{background:#4a1c1c;border:1px solid #8e1c1c;border-radius:10px;padding:12px;margin:12px 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+ <h1>ACES Start-Up Readings</h1>
+ <span id="conn" class="pill">Not connected</span>
+ <button id="bconn" class="primary small">Connect meter</button>
+</header>
+<nav><button data-t="read" class="on">Readings</button><button data-t="drive">Drive</button><button data-t="results">Results</button><button data-t="routines">Routines</button></nav>
+<main>
+<section id="read" class="on">
+ <div id="nobt" class="unsupported" style="display:none">This browser can't use Bluetooth. On iPhone, open this page in the <b>Bluefy</b> browser (free on the App Store). On Android or Windows, use Chrome or Edge.</div>
+ <div class="big"><div><div class="v" id="lv">----</div><div class="f" id="lf">Meter not connected</div></div><div class="f" id="lb"></div></div>
+ <div id="setup">
+  <div class="row">
+   <div><label for="j_site">Customer / site</label><input id="j_site" placeholder="Fabpro Oriented Polymers"></div>
+   <div><label for="j_equip">Equipment / tag</label><input id="j_equip" placeholder="Line B fast stretch godet"></div>
+  </div>
+  <div class="row">
+   <div><label for="j_model">Drive model</label><input id="j_model" placeholder="GA80U4075ABM"></div>
+   <div><label for="j_serial">Drive serial</label><input id="j_serial" placeholder="1W2640419340033"></div>
+  </div>
+  <div class="row" style="align-items:flex-end">
+   <div><label for="j_soft">Drive software (U1-25)</label><input id="j_soft" placeholder="read from drive"></div>
+   <div><button id="bfilldrive" style="width:100%">Read from drive</button></div>
+  </div>
+  <label for="r_sel">Routine</label><select id="r_sel"></select>
+  <div class="bar"><button class="primary" id="bstart">Start readings</button></div>
+  <p class="note">Take the readings in the order shown. Each one is captured when it holds steady. Lift the leads or open the clamp between readings.</p>
+ </div>
+ <div id="run" style="display:none">
+  <div class="hint" id="hint"></div>
+  <table><tbody id="steps"></tbody></table>
+  <div class="grp" id="grps"></div>
+  <div class="bar" id="runbtns">
+   <button class="primary" id="bcap">Capture now</button><button id="bskip">Skip</button><button id="bfin">Finish</button>
+  </div>
+  <div class="bar" id="donebtns" style="display:none">
+   <button class="primary" id="bres">See results</button><button id="bnew">New start-up</button>
+  </div>
+ </div>
+ <div class="err" id="err"></div>
+</section>
+
+<section id="drive">
+ <div class="row" style="align-items:center"><span id="dconn" class="pill" style="flex:0 0 auto">Not connected</span><button id="bdconn" class="primary">Connect drive</button></div>
+ <p class="note">Yaskawa GA500 / GA800 / FP605 / HV600 with the Bluetooth LCD keypad. Read only - nothing is written to the drive. Close DriveWizard Mobile first.</p>
+ <div class="note" id="did"></div>
+ <div class="dstate" id="dstate">-</div>
+ <div class="err" id="dfault"></div>
+ <div class="dtiles" id="dtiles"></div>
+ <div class="row">
+  <div><label for="ddp">Current resolution</label><select id="ddp"><option value="auto">Auto</option><option value="2">0.01 A</option><option value="1">0.1 A</option></select></div>
+  <div><label for="dname">Log name</label><input id="dname" placeholder="Line B godet start-up"></div>
+ </div>
+ <p class="note">Check E2-01 above against the motor nameplate. If it is off by 10x, change the current resolution.</p>
+ <div class="bar"><button id="drec" class="primary">Start recording</button></div>
+ <div class="ok" id="dlog"></div><div class="err" id="dwarn"></div><div class="err" id="derr"></div>
+ <p class="note">The log holds the drive readings and, if the Fluke is connected, its reading on each row. Keep this screen open while recording.</p>
+ <div id="devents"></div>
+ <h3 style="margin-top:18px">Saved logs</h3>
+ <div id="dlogs"></div>
+</section>
+
+<section id="results">
+ <div id="hist"></div>
+</section>
+
+<section id="routines">
+ <label for="e_sel">Routine</label>
+ <div class="row"><select id="e_sel" style="flex:3"></select><button id="enew" style="flex:1">New</button></div>
+ <label for="e_name">Name</label><input id="e_name">
+ <div class="row">
+  <div><label for="e_settle">Settle time (s)</label><input id="e_settle" type="number" step="0.5" min="0.5" max="30"></div>
+  <div><label for="e_tol">Voltage tolerance (%)</label><input id="e_tol" type="number" step="0.1" min="0.1" max="20"></div>
+  <div><label for="e_tola">Current tolerance (%)</label><input id="e_tola" type="number" step="0.1" min="0.1" max="20"></div>
+ </div>
+ <label for="e_steps">Steps in the order you take them, one per line:<br>Group | Reading | Meter function | Report position | Report label (last two optional)</label>
+ <textarea id="e_steps" rows="14" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px"></textarea>
+ <div class="bar"><button class="primary" id="esave">Save routine</button><button id="edel">Delete</button><button id="ereset">Restore defaults</button></div>
+ <div class="err" id="eerr"></div><div class="ok" id="eok"></div>
+ <p class="note" id="ver"></p>
+</section>
+</main>
+
+<script>
+{
+const VERSION='1.1';
+const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
+const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
+const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
+const FUNC={1:'V AC',2:'V DC',3:'A AC',4:'A DC',11:'Ohms'};
+const FUNCS=['V AC','V DC','A AC','A DC','Ohms'];
+const MULT={K:1e3,k:1e3,M:1e6,m:1e-3,u:1e-6};
+const LEADS_ON={V:2.0,A:0.2,O:0.0}, ABS_TOL=0.2;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
+
+const S=(g,l,f,p,r)=>Object.assign({group:g,label:l,func:f},p?{rpos:p}:{},r?{report:r}:{});
+const DEFAULTS=[
+ {name:'Warranty extension start-up',settle_s:2,tol_pct:1,tol_pct_a:3,steps:[
+  S('Drive input voltage','L1-L2','V AC',1),S('Drive input voltage','L1-L3','V AC',3,'L3-L1'),S('Drive input voltage','L2-L3','V AC',2),
+  S('Input to ground','L1-GND','V AC',4),S('Input to ground','L2-GND','V AC',5),S('Input to ground','L3-GND','V AC',6),
+  S('Output voltage','T1-T2','V AC',7),S('Output voltage','T1-T3','V AC',9,'T3-T1'),S('Output voltage','T2-T3','V AC',8),
+  S('Drive input current','L1','A AC',10),S('Drive input current','L2','A AC',11),S('Drive input current','L3','A AC',12),
+  S('Output current at full speed','T1','A AC',13),S('Output current at full speed','T2','A AC',14),S('Output current at full speed','T3','A AC',15)]},
+ {name:'Three-phase voltage check',settle_s:2,tol_pct:1,tol_pct_a:3,steps:[
+  S('Line voltage','L1-L2','V AC'),S('Line voltage','L1-L3','V AC'),S('Line voltage','L2-L3','V AC'),
+  S('Phase to ground','L1-G','V AC'),S('Phase to ground','L2-G','V AC'),S('Phase to ground','L3-G','V AC')]}];
+let ROUT=store.get('aces_routines',null)||JSON.parse(JSON.stringify(DEFAULTS));
+let HIST=store.get('aces_history',[]);
+
+// ------------------------------------------------------------ meter decoding
+function parseDisplay(dv){
+  const b=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);
+  const parts=[];let cur=[];for(const x of b){if(x===0){parts.push(cur);cur=[];}else cur.push(x);}parts.push(cur);
+  const txt=a=>String.fromCharCode(...(a||[]));
+  const main=txt(parts[1]),mode=txt(parts[2]);
+  const acdc=mode.replace('*','').trim().toUpperCase();
+  const o={display:(main.trim()+' '+mode.replace('*','').trim()).trim(),value:null,unit:'',acdc,hazard:mode.includes('*'),base:null,overload:false};
+  const m=/^\s*(-?\d*\.?\d+|-{2,}|[0O]L)\s*([A-Za-z]+)\s*$/.exec(main);
+  if(m){const v=m[1],u=m[2];o.unit=u;o.text=v;
+    if(v==='0L'||v==='OL'){o.overload=true;o.display=('OL '+u+' '+acdc.toLowerCase()).trim();}
+    else if(!v.startsWith('--')){o.value=parseFloat(v);let mult=1;
+      if(u.length>1&&MULT[u[0]]!==undefined&&['OHM','V','A','HZ'].includes(u.slice(1).toUpperCase()))mult=MULT[u[0]];
+      o.base=Math.round(o.value*mult*1e6)/1e6;}}
+  return o;
+}
+function funcOf(d,st){
+  if(st&&st.length>4&&FUNC[st[4]])return FUNC[st[4]];
+  const u=(d.unit||'').toUpperCase();
+  if(u.endsWith('OHM'))return 'Ohms';
+  if(u.endsWith('V'))return d.acdc==='DC'?'V DC':'V AC';
+  if(u.endsWith('A'))return d.acdc==='DC'?'A DC':'A AC';
+  return '';
+}
+
+// ------------------------------------------------------------ Bluetooth
+const M={dev:null,want:false,connected:false,last:null,status:null,t:0,batt:''};
+let wake=null;
+async function keepAwake(){try{if('wakeLock' in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null);}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&M.want)keepAwake();});
+function setConn(text,cls){$('conn').textContent=text;$('conn').className='pill '+(cls||'');}
+async function connect(){
+  $('err').textContent='';
+  if(!navigator.bluetooth){$('nobt').style.display='block';return;}
+  try{
+    if(!M.dev){
+      M.dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC,'battery_service','device_information']});
+      M.dev.addEventListener('gattserverdisconnected',onGone);
+    }
+    M.want=true;await attach();keepAwake();
+  }catch(e){if(e&&e.name!=='NotFoundError')$('err').textContent='Bluetooth: '+(e.message||e);setConn('Not connected');}
+}
+async function attach(){
+  setConn('Connecting...','wait');
+  const srv=await M.dev.gatt.connect();
+  const svc=await srv.getPrimaryService(SVC);
+  const cd=await svc.getCharacteristic(DISPLAY);
+  cd.addEventListener('characteristicvaluechanged',e=>onDisplay(e.target.value));
+  await cd.startNotifications();
+  try{const cs=await svc.getCharacteristic(STATUS);cs.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;M.status=new Uint8Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength));});await cs.startNotifications();}catch(e){}
+  try{const bs=await srv.getPrimaryService('battery_service');const bc=await bs.getCharacteristic('battery_level');
+    const v=await bc.readValue();M.batt=v.getUint8(0);
+    try{bc.addEventListener('characteristicvaluechanged',e=>{M.batt=e.target.value.getUint8(0);});await bc.startNotifications();}catch(e){}}catch(e){}
+  M.connected=true;setConn(M.dev.name||'Meter','on');$('bconn').textContent='Disconnect';
+}
+function onGone(){
+  M.connected=false;
+  if(!M.want){setConn('Not connected');return;}
+  setConn('Reconnecting...','wait');
+  setTimeout(async function retry(){
+    if(!M.want||M.connected)return;
+    try{await attach();}catch(e){setTimeout(retry,3000);}
+  },1500);
+}
+function disconnect(){M.want=false;try{M.dev&&M.dev.gatt.disconnect();}catch(e){}M.connected=false;setConn('Not connected');$('bconn').textContent='Connect meter';}
+$('bconn').onclick=()=>M.want?disconnect():connect();
+
+function onDisplay(dv){
+  const d=parseDisplay(dv);const now=Date.now()/1000;
+  d.func=funcOf(d,M.status);M.last=d;M.t=now;
+  $('lv').textContent=d.value!==null?d.text+' '+d.unit:(d.overload?'OL':'----');
+  $('lf').innerHTML=esc(d.func||d.acdc)+(d.hazard?' &nbsp;<span class="hv">&#9889; high voltage</span>':'');
+  $('lb').textContent=M.batt!==''?'Battery '+M.batt+'%':'';
+  if(R&&!R.done){feed(d,now);draw();}
+}
+setInterval(()=>{if(M.connected&&Date.now()/1000-M.t>5){$('lf').textContent='No reading for 5 s';}},1000);
+
+// ------------------------------------------------------------ routine engine (same rules as the Surface dashboard)
+let R=store.get('aces_current',null);
+const unitOf=f=>({V:'V',A:'A',O:'ohm'})[f[0]];
+const fmt=v=>v==null?'':(Math.abs(v)<10?String(+v.toFixed(3)):v.toFixed(1));
+const takeText=st=>`Take ${st.group} ${st.label}`.trim();
+function lastValue(){for(let i=R.idx-1;i>=0;i--)if(R.steps[i].value!=null)return R.steps[i].value;return null;}
+function feed(d,now){
+  const st=R.steps[R.idx];if(!st)return;const need=st.func,val=d.base;
+  if(d.func!==need){R.win=[];R.armed=true;R.hint=`Turn the dial to ${need} for ${st.label}`;return;}
+  const on=LEADS_ON[need[0]];
+  if(!R.armed){
+    if(val==null||Math.abs(val)<=Math.max(on,0.05*Math.abs(lastValue()||0))){R.armed=true;R.win=[];R.hint=takeText(st);}
+    else R.hint='Lift the leads / open the clamp';
+    return;
+  }
+  if(val==null||Math.abs(val)<=on){R.win=[];R.hint=takeText(st);return;}
+  R.win.push([now,val]);
+  while(R.win.length>2&&now-R.win[1][0]>=R.spec.settle_s)R.win.shift();
+  const vals=R.win.map(x=>x[1]),mean=vals.reduce((a,b)=>a+b,0)/vals.length;
+  const pct=need[0]==='A'?(R.spec.tol_pct_a||3):R.spec.tol_pct;
+  const tol=Math.max(pct/100*Math.abs(mean),ABS_TOL);
+  if(Math.max(...vals)-Math.min(...vals)>tol){R.win=[[now,val]];R.hint=`${st.label}: settling (${d.display})`;return;}
+  if(now-R.win[0][0]<R.spec.settle_s||vals.length<3){R.hint=`${st.label}: settling (${d.display})`;return;}
+  const cnt={};let best=vals[0];for(const v of vals){cnt[v]=(cnt[v]||0)+1;if(cnt[v]>cnt[best])best=v;}
+  capture(best,'settled');
+}
+function stamp(){const d=new Date();return d.toTimeString().slice(0,8);}
+function capture(v,how){
+  const st=R.steps[R.idx];st.value=v;st.t=stamp();st.status=how;
+  R.win=[];R.armed=false;advance(R.idx+1);
+  try{navigator.vibrate&&navigator.vibrate(80);}catch(e){}
+  save();
+}
+function advance(i){
+  while(i<R.steps.length&&(R.steps[i].value!=null||R.steps[i].status==='skipped'))i++;
+  R.idx=i;
+  if(i>=R.steps.length){finish('complete');return;}
+  R.hint=R.armed?takeText(R.steps[i]):'Lift the leads / open the clamp';
+}
+function finish(how){
+  R.done=true;R.idx=R.steps.length;R.how=how;R.hint=how==='complete'?'Routine complete':'Routine finished';
+  R.ended=new Date().toISOString();
+  const i=HIST.findIndex(h=>h.id===R.id);const copy=JSON.parse(JSON.stringify(R));delete copy.win;
+  if(i>=0)HIST[i]=copy;else HIST.unshift(copy);
+  HIST=HIST.slice(0,50);store.set('aces_history',HIST);save();drawHist();
+}
+function save(){const c=R?Object.assign({},R,{win:[]}):null;store.set('aces_current',c);}
+function groups(r){
+  const out=[],seen=[];r.steps.forEach(s=>{if(!seen.includes(s.group))seen.push(s.group);});
+  for(const g of seen){const ss=r.steps.filter(s=>s.group===g);const vals=ss.filter(s=>s.value!=null).map(s=>s.value);
+    if(ss.length>=2&&new Set(ss.map(s=>s.func)).size===1){
+      const avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null;
+      const imb=vals.length===ss.length&&avg?Math.max(...vals.map(v=>Math.abs(v-avg)))/avg*100:null;
+      out.push({group:g,unit:unitOf(ss[0].func),avg:avg==null?null:Math.round(avg*100)/100,imb:imb==null?null:Math.round(imb*100)/100});}}
+  return out;
+}
+const reportOrder=r=>r.steps.map((s,i)=>[s,i]).sort((a,b)=>((a[0].rpos||a[1]+1)-(b[0].rpos||b[1]+1))||a[1]-b[1]).map(x=>x[0]);
+
+// ------------------------------------------------------------ drawing
+function draw(){
+  if(!R){$('setup').style.display='block';$('run').style.display='none';return;}
+  $('setup').style.display='none';$('run').style.display='block';
+  $('hint').textContent=R.hint;
+  $('steps').innerHTML=R.steps.map((x,i)=>{
+    const cur=i===R.idx&&!R.done,got=x.value!=null;
+    const cls=cur?'cur':got?'got':x.status==='skipped'?'skip':'';
+    return `<tr class="${cls}"><td><b>${esc(x.label)}</b>${x.report?` <span class="g">report ${esc(x.report)}</span>`:''}<span class="g">${esc(x.group)}</span></td>
+      <td class="val">${got?esc(fmt(x.value))+' '+esc(unitOf(x.func)):(x.status==='skipped'?'skipped':cur?'&#9654;':'')}</td>
+      <td><span class="g">${esc(x.func)}</span>${esc(x.t)}${x.status==='by hand'?'<span class="g">by hand</span>':''}</td>
+      <td>${got||x.status==='skipped'?`<button class="small" data-retake="${i}">Retake</button>`:''}</td></tr>`;}).join('');
+  $('grps').innerHTML=groups(R).map(g=>`<div>${esc(g.group)}: avg ${g.avg??'-'} ${esc(g.unit)}${g.imb!=null?`, imbalance <b>${g.imb}%</b>`:''}</div>`).join('');
+  $('runbtns').style.display=R.done?'none':'flex';$('donebtns').style.display=R.done?'flex':'none';
+}
+$('steps').addEventListener('click',e=>{const b=e.target.closest('[data-retake]');if(!b)return;const i=+b.dataset.retake;
+  const s=R.steps[i];s.value=null;s.t='';s.status='';R.done=false;R.armed=false;R.win=[];R.idx=i;
+  R.hint=`Retake ${s.label}: lift the leads, then take it again`;save();draw();});
+
+function fillRoutines(){
+  const o=ROUT.map((r,i)=>`<option value="${i}">${esc(r.name)}</option>`).join('');
+  const a=$('r_sel').value,b=$('e_sel').value;$('r_sel').innerHTML=o;$('e_sel').innerHTML=o;
+  if(a&&ROUT[a])$('r_sel').value=a;if(b&&ROUT[b])$('e_sel').value=b;showRoutine();
+}
+const JOB=['j_site','j_equip','j_model','j_serial','j_soft'];
+JOB.forEach(id=>{$(id).value=store.get('aces_job',{})[id]||'';$(id).addEventListener('input',()=>{const j={};JOB.forEach(k=>j[k]=$(k).value);store.set('aces_job',j);});});
+$('bstart').onclick=()=>{
+  const spec=ROUT[+$('r_sel').value];if(!spec)return;
+  R={id:Date.now(),spec:{name:spec.name,settle_s:spec.settle_s,tol_pct:spec.tol_pct,tol_pct_a:spec.tol_pct_a||3},
+     steps:spec.steps.map(s=>Object.assign({},s,{value:null,t:'',status:''})),idx:0,armed:true,win:[],hint:'',done:false,
+     started:new Date().toISOString(),meter:M.dev?M.dev.name:'',job:{site:$('j_site').value,equip:$('j_equip').value,model:$('j_model').value,serial:$('j_serial').value,soft:$('j_soft').value}};
+  advance(0);save();draw();if(!M.connected)$('err').textContent='Connect the meter to start taking readings.';
+};
+$('bcap').onclick=()=>{$('err').textContent='';const st=R.steps[R.idx],d=M.last;
+  if(!d||Date.now()/1000-M.t>3){$('err').textContent='No reading from the meter';return;}
+  if(d.func!==st.func){$('err').textContent=`The meter is on ${d.func||'?'}; ${st.label} needs ${st.func}`;return;}
+  if(d.base==null){$('err').textContent=`No number on the meter (${d.display})`;return;}
+  capture(d.base,'by hand');draw();};
+$('bskip').onclick=()=>{const st=R.steps[R.idx];st.status='skipped';R.win=[];advance(R.idx+1);save();draw();};
+$('bfin').onclick=()=>{if(confirm('Finish now? Readings not taken are left blank.')){finish('finished early');draw();}};
+$('bres').onclick=()=>tab('results');
+$('bnew').onclick=()=>{R=null;save();draw();};
+
+// ------------------------------------------------------------ results
+function reportText(r){
+  const d=new Date(r.started),j=r.job||{};
+  const L=[`${r.spec.name}`,`${d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})} - ${d.toLocaleDateString('en-US',{weekday:'long'})}`];
+  if(j.site||j.equip)L.push([j.site,j.equip].filter(Boolean).join(' - '));
+  if(j.model||j.serial)L.push(`Drive ${j.model||''}${j.serial?'  S/N '+j.serial:''}`.trim());
+  if(j.soft)L.push(`Drive software (U1-25): ${j.soft}`);
+  L.push('');let g=null;
+  for(const s of reportOrder(r)){
+    if(s.group!==g){g=s.group;L.push(g+':');}
+    L.push(`  ${(s.report||s.label).padEnd(7)} ${s.value!=null?fmt(s.value)+' '+unitOf(s.func):'not taken'}${s.report?'  (taken as '+s.label+')':''}`);
+  }
+  const gs=groups(r).filter(x=>x.imb!=null);
+  if(gs.length){L.push('','Imbalance (largest difference from the average):');gs.forEach(x=>L.push(`  ${x.group}: avg ${x.avg} ${x.unit}, ${x.imb}%`));}
+  return L.join('\n');
+}
+function reportCSV(r){
+  const q=v=>/[",\n]/.test(String(v))?'"'+String(v).replace(/"/g,'""')+'"':String(v);
+  const rows=[['Group','Reading','Value','Unit','Meter function','Time','How','Taken as']];
+  reportOrder(r).forEach(s=>rows.push([s.group,s.report||s.label,s.value!=null?fmt(s.value):'',unitOf(s.func),s.func,s.t,s.status||'not taken',s.report?s.label:'']));
+  const gs=groups(r).filter(x=>x.imb!=null);if(gs.length){rows.push([]);rows.push(['Group','Average','Unit','Imbalance (%)']);gs.forEach(x=>rows.push([x.group,x.avg,x.unit,x.imb]));}
+  const j=r.job||{};
+  return [`ACES Start-Up Readings - ${r.spec.name}`,`${new Date(r.started).toLocaleString('en-US')}`,[j.site,j.equip,j.model,j.serial,j.soft?'software '+j.soft:''].filter(Boolean).join(' / '),'']
+    .map(q).join('\n')+'\n'+rows.map(x=>x.map(q).join(',')).join('\n');
+}
+function fileName(r){const d=new Date(r.started),p=n=>String(n).padStart(2,'0');
+  return `${(r.job&&r.job.site||'Startup').replace(/[^A-Za-z0-9 _-]+/g,'').trim().replace(/ +/g,'_')}_${r.spec.name.replace(/[^A-Za-z0-9]+/g,'_')}_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;}
+function drawHist(){
+  $('hist').innerHTML=HIST.length?HIST.map((r,i)=>{const d=new Date(r.started);const n=r.steps.filter(s=>s.value!=null).length;
+    return `<div class="hist"><h3>${esc(r.spec.name)}</h3><div class="note">${esc(d.toLocaleString('en-US'))} - ${n} of ${r.steps.length} readings${r.job&&r.job.site?' - '+esc(r.job.site):''}</div>
+      <pre>${esc(reportText(r))}</pre>
+      <div class="bar"><button class="primary" data-copy="${i}">Copy text</button><button data-share="${i}">Share CSV</button><button data-del="${i}">Delete</button></div></div>`;}).join('')
+    :'<p class="note">Finished start-ups show up here, in the Yaskawa report order.</p>';
+}
+$('hist').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.copy!==undefined){const t=reportText(HIST[+b.dataset.copy]);
+    try{await navigator.clipboard.writeText(t);b.textContent='Copied';}catch(x){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');b.textContent='Copied';}catch(y){}ta.remove();}
+    setTimeout(()=>b.textContent='Copy text',1500);}
+  if(b.dataset.share!==undefined){const r=HIST[+b.dataset.share];const csv=reportCSV(r),name=fileName(r);
+    try{const f=new File([csv],name,{type:'text/csv'});
+      if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();}
+  if(b.dataset.del!==undefined&&confirm('Delete this start-up?')){HIST.splice(+b.dataset.del,1);store.set('aces_history',HIST);drawHist();}
+});
+
+// ------------------------------------------------------------ routine editor
+function showRoutine(){const r=ROUT[+$('e_sel').value]||ROUT[0];if(!r)return;
+  $('e_name').value=r.name;$('e_settle').value=r.settle_s;$('e_tol').value=r.tol_pct;$('e_tola').value=r.tol_pct_a||3;
+  $('e_steps').value=r.steps.map(x=>`${x.group} | ${x.label} | ${x.func}`+(x.rpos||x.report?` | ${x.rpos??''}`+(x.report?` | ${x.report}`:''):'')).join('\n');}
+$('e_sel').onchange=showRoutine;
+$('enew').onclick=()=>{$('e_sel').value='';$('e_name').value='';$('e_settle').value=2;$('e_tol').value=1;$('e_tola').value=3;$('e_steps').value='Line voltage | L1-L2 | V AC\nLine voltage | L1-L3 | V AC\nLine voltage | L2-L3 | V AC';};
+$('esave').onclick=()=>{
+  $('eerr').textContent=$('eok').textContent='';
+  try{
+    const name=$('e_name').value.trim();if(!name)throw 'Give the routine a name';
+    const settle=+$('e_settle').value,tol=+$('e_tol').value,tola=+$('e_tola').value;
+    if(!(settle>=0.5&&settle<=30))throw 'Settle time: 0.5 to 30 seconds';
+    if(!(tol>=0.1&&tol<=20&&tola>=0.1&&tola<=20))throw 'Tolerance: 0.1 to 20 percent';
+    const steps=$('e_steps').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+      const p=l.split('|').map(x=>x.trim());if(p.length<3)throw `"${l}" needs Group | Reading | Function`;
+      let f=p[2].toUpperCase().replace(/\s+/g,'');f={VAC:'V AC',VDC:'V DC',AAC:'A AC',ADC:'A DC',OHMS:'Ohms',OHM:'Ohms'}[f]||p[2];
+      if(!FUNCS.includes(f))throw `"${p[1]}": function must be one of ${FUNCS.join(', ')}`;
+      const s={group:p[0],label:p[1],func:f};if(p[3]){if(!/^\d+$/.test(p[3]))throw `"${p[1]}": report position must be a whole number`;s.rpos=+p[3];}
+      if(p[4]&&p[4]!==p[1])s.report=p[4];return s;});
+    if(!steps.length)throw 'The routine has no steps';
+    const r={name,settle_s:settle,tol_pct:tol,tol_pct_a:tola,steps};
+    const i=$('e_sel').value===''?-1:+$('e_sel').value;
+    if(i>=0)ROUT[i]=r;else ROUT.push(r);
+    store.set('aces_routines',ROUT);fillRoutines();$('e_sel').value=String(i>=0?i:ROUT.length-1);showRoutine();$('eok').textContent='Saved.';
+  }catch(x){$('eerr').textContent=x.message||x;}
+};
+$('edel').onclick=()=>{const i=+$('e_sel').value;if(ROUT.length<2){$('eerr').textContent='Keep at least one routine';return;}
+  if(confirm('Delete '+ROUT[i].name+'?')){ROUT.splice(i,1);store.set('aces_routines',ROUT);$('e_sel').value='0';fillRoutines();}};
+$('ereset').onclick=()=>{if(confirm('Put the two built-in routines back? Your own routines are kept.')){
+  DEFAULTS.forEach(d=>{const i=ROUT.findIndex(r=>r.name===d.name);const c=JSON.parse(JSON.stringify(d));if(i>=0)ROUT[i]=c;else ROUT.push(c);});
+  store.set('aces_routines',ROUT);fillRoutines();}};
+
+// ------------------------------------------------------------ Yaskawa drive over its Bluetooth LCD keypad (read only)
+// Protocol: GA500_Bluetooth_keypad_protocol.txt.  01 LEN | 01 67 01 0D COUNT ADDR... | CRC16 (Modbus, low byte first)
+// Same MEMOBUS reads as the dashboard's Yaskawa driver (proven on the Boeing P1000 / Fabpro GA800).
+const YSVC='0003cdd0-0000-1000-8000-00805f9b0131', YRX='0003cdd1-0000-1000-8000-00805f9b0131', YTX='0003cdd2-0000-1000-8000-00805f9b0131';
+const YNAMES=['GA500','GA501','GA800','GA700','FP605','HV600','CR700','CH700','LA700','ES700'];
+const YFAULT={2:'Uv1 DC Bus Undervoltage',3:'Uv2 Control Power Supply Fault',4:'Uv3 Soft Charge Fault',6:'GF Ground Fault',7:'oC Overcurrent',8:'ov Overvoltage',
+ 9:'oH Heatsink Overheat',10:'oH1 Heatsink Overheat',11:'oL1 Motor Overload',12:'oL2 Drive Overload',13:'oL3 Overtorque 1',14:'oL4 Overtorque 2',15:'rr Braking Transistor Fault',
+ 16:'rH Braking Resistor Overheat',17:'EF3 External Fault S3',18:'EF4 External Fault S4',19:'EF5 External Fault S5',20:'EF6 External Fault S6',21:'EF7 External Fault S7',22:'EF8 External Fault S8',
+ 23:'FAn Internal Fan Fault',24:'oS Overspeed',25:'dEv Speed Deviation',26:'PGo PG Disconnect',27:'PF Input Phase Loss',28:'LF Output Phase Loss',29:'oH3 Motor Overheat (PTC)',
+ 30:'oPr Keypad Connection Fault',31:'Err EEPROM Write Error',32:'oH4 Motor Overheat (PTC)',33:'CE Modbus Communication Error',34:'bUS Option Communication Error',37:'CF Control Fault',
+ 39:'EF0 Option External Fault',40:'FbL PID Feedback Loss',41:'UL3 Undertorque 1',42:'UL4 Undertorque 2'};
+const crc16=a=>{let c=0xFFFF;for(const b of a){c^=b;for(let i=0;i<8;i++)c=(c&1)?(c>>1)^0xA001:c>>1;}return c;};
+function yFrame(addrs){
+  const inner=[0x01,0x67,0x01,0x0D,addrs.length>>8,addrs.length&255];addrs.forEach(a=>inner.push(a>>8,a&255));
+  const c=crc16(inner);return new Uint8Array([0x01,inner.length+2,...inner,c&255,c>>8]);
+}
+const s16=x=>x>=32768?x-65536:x;
+const D={dev:null,rx:null,tx:null,want:false,connected:false,buf:[],wait:null,id:null,last:null,miss:0,prev:null,fault:'',busy:false,
+         dp:store.get('aces_drive_dp','auto')};
+
+function yOnData(e){
+  const v=e.target.value;for(let i=0;i<v.byteLength;i++)D.buf.push(v.getUint8(i));
+  while(D.buf.length>=2&&D.buf[0]===1&&D.buf.length>=2+D.buf[1]){
+    const n=2+D.buf[1],f=D.buf.splice(0,n);
+    const ok=crc16(f.slice(2,-2))===(f[n-2]|f[n-1]<<8);
+    if(ok&&D.wait){const w=D.wait;D.wait=null;w(f.slice(8,-2));}
+  }
+  if(D.buf.length&&D.buf[0]!==1)D.buf=[];
+}
+async function yRead(addrs){
+  const out=[];
+  for(let i=0;i<addrs.length;i+=4){                       // 4 addresses per request = one 20-byte write
+    const part=addrs.slice(i,i+4),msg=yFrame(part);
+    const data=await new Promise(async(res)=>{
+      const t=setTimeout(()=>{D.wait=null;res(null);},1500);
+      D.wait=d=>{clearTimeout(t);res(d);};
+      try{D.tx.writeValueWithoutResponse?await D.tx.writeValueWithoutResponse(msg):await D.tx.writeValue(msg);}catch(e){clearTimeout(t);D.wait=null;res(null);}
+    });
+    if(!data||data.length<2*part.length)return null;
+    for(let k=0;k<part.length;k++)out.push(data[2*k]<<8|data[2*k+1]);
+  }
+  return out;
+}
+function setDConn(t,c){$('dconn').textContent=t;$('dconn').className='pill '+(c||'');}
+async function driveConnect(){
+  $('derr').textContent='';
+  if(!navigator.bluetooth){$('derr').textContent='This browser cannot use Bluetooth. On iPhone use Bluefy.';return;}
+  try{
+    if(!D.dev){
+      D.dev=await navigator.bluetooth.requestDevice({filters:YNAMES.map(n=>({namePrefix:n+'_'})),optionalServices:[YSVC]});
+      D.dev.addEventListener('gattserverdisconnected',driveGone);
+    }
+    D.want=true;await driveAttach();keepAwake();
+  }catch(e){if(e&&e.name!=='NotFoundError')$('derr').textContent='Bluetooth: '+(e.message||e);setDConn('Not connected');}
+}
+async function driveAttach(){
+  setDConn('Connecting...','wait');
+  const srv=await D.dev.gatt.connect(),svc=await srv.getPrimaryService(YSVC);
+  D.rx=await svc.getCharacteristic(YRX);D.tx=await svc.getCharacteristic(YTX);
+  D.rx.addEventListener('characteristicvaluechanged',yOnData);await D.rx.startNotifications();
+  D.buf=[];D.connected=true;D.miss=0;
+  // identify + scaling (read once): o2-04 model code, o1-03 units, E1-04 max Hz, E2-01 FLA, E1-01 input V, software
+  const r=await yRead([0x0508,0x0502,0x0303,0x030E,0x0300,0x004D]);
+  if(!r){setDConn('No answer','wait');$('derr').textContent='The keypad connected but the drive did not answer. Is DriveWizard Mobile closed?';return;}
+  const [model,o103,e104,e201,e101,soft]=r;
+  const auto=/^GA8|^GA7/.test(D.dev.name||'')?((model>=0x90&&model<=0x9A)?2:1):2;
+  const dp=D.dp==='auto'?auto:+D.dp;
+  D.id={name:(D.dev.name||'').replace('_',' '),model,o103,e104:e104/10,fla:e201/10**dp,e101,soft,dp,auto,pkw:dp===1?0.1:0.01};
+  setDConn((D.dev.name||'Drive').split('_')[0],'on');$('bdconn').textContent='Disconnect';
+  drawDriveId();if(!D.busy)drivePoll();
+}
+function driveGone(){
+  D.connected=false;D.wait&&D.wait(null);
+  if(!D.want){setDConn('Not connected');return;}
+  setDConn('Reconnecting...','wait');driveEvent('Drive keypad link lost - reconnecting');
+  setTimeout(async function retry(){if(!D.want||D.connected)return;try{await driveAttach();driveEvent('Drive keypad reconnected');}catch(e){setTimeout(retry,3000);}},1500);
+}
+function driveDisconnect(){D.want=false;try{D.dev&&D.dev.gatt.disconnect();}catch(e){}D.connected=false;setDConn('Not connected');$('bdconn').textContent='Connect drive';}
+$('bdconn').onclick=()=>D.want?driveDisconnect():driveConnect();
+$('ddp').value=D.dp;
+$('ddp').onchange=()=>{D.dp=$('ddp').value;store.set('aces_drive_dp',D.dp);if(D.connected&&D.id){const dp=D.dp==='auto'?D.id.auto:+D.dp;
+  D.id.fla=D.id.fla*10**D.id.dp/10**dp;D.id.dp=dp;D.id.pkw=dp===1?0.1:0.01;drawDriveId();}};
+function drawDriveId(){const i=D.id;if(!i){$('did').textContent='';return;}
+  $('did').innerHTML=`${esc(i.name)} &nbsp;·&nbsp; model code ${i.model.toString(16).toUpperCase().padStart(4,'0')} &nbsp;·&nbsp; software ${i.soft}<br>
+   E2-01 motor FLA <b>${i.fla.toFixed(i.dp)} A</b> &nbsp;·&nbsp; E1-04 max <b>${i.e104} Hz</b> &nbsp;·&nbsp; E1-01 ${i.e101} V`;}
+
+const DCOLS=['State','Freq ref (Hz)','Output freq (Hz)','Output current (A)','Current (% FLA)','Output voltage (V)','DC bus (V)','Output power (kW)','Torque ref (%)','Inputs S8-S1','Outputs','Fault'];
+async function drivePoll(){
+  D.busy=true;
+  while(D.want){
+    if(!D.connected){await new Promise(r=>setTimeout(r,500));continue;}
+    const r=await yRead([0x0020,0x0023,0x0026,0x003F,0x0045,0x0046,0x0047,0x0048,0x0049,0x004A,0x004B,0x0080]);
+    const now=Date.now()/1000;
+    if(!r){if(++D.miss===3){driveEvent('Drive not answering');$('dstate').textContent='NO ANSWER';}continue;}
+    if(D.miss>=3)driveEvent('Drive answering again');D.miss=0;
+    const [st,ref,cur,outp,volts,bus,pw,tq,ins,outs,dstat,u201]=r,i=D.id;
+    const run=st&1,fault=(st>>3)&1,ready=(st>>2)&1,alarm=(dstat>>6)&1;
+    const hz=i.o103===0?s16(ref)/100:(i.o103===1&&i.e104?s16(ref)/10000*i.e104:null);
+    const amps=cur/10**i.dp;
+    const v={t:now,run,fault,ready,alarm,ref:hz==null?null:+hz.toFixed(2),out:i.e104?+(outp/10000*i.e104).toFixed(2):null,
+      amps:+amps.toFixed(i.dp),pct:i.fla?+(100*amps/i.fla).toFixed(1):null,volts:volts/10,bus,kw:+(s16(pw)*i.pkw).toFixed(2),tq:s16(tq)/10,
+      ins,outs,code:fault?u201:0};
+    v.state=(fault?'FAULT':run?'RUN':'STOP')+(alarm?' / ALARM':'');
+    v.faultName=fault&&u201?`${YFAULT[u201]||'see fault table'} (${u201.toString(16).toUpperCase().padStart(4,'0')}h)`:'';
+    driveEvents(v);D.last=v;D.prev=v;drawDrive(v);
+    if(LOG)logRow(v);
+  }
+  D.busy=false;
+}
+function bits(x,n){let s='';for(let k=n-1;k>=0;k--)s+=(x>>k)&1;return s;}
+function driveEvents(v){
+  const p=D.prev;if(!p)return;
+  if(v.run!==p.run)driveEvent(v.run?'RUN':'STOP');
+  if(v.fault&&!p.fault)driveEvent('FAULT'+(v.faultName?': '+v.faultName:''));
+  if(!v.fault&&p.fault)driveEvent('Fault cleared');
+  if(v.alarm!==p.alarm)driveEvent('ALARM '+(v.alarm?'ON':'OFF'));
+  for(let k=0;k<8;k++)if(((v.ins^p.ins)>>k)&1)driveEvent(`S${k+1} ${(v.ins>>k)&1?'ON':'OFF'}`);
+  const ON=[[0,'MD-ME-MF'],[1,'M1-M2'],[2,'M3-M4']];for(const [k,n] of ON)if(((v.outs^p.outs)>>k)&1)driveEvent(`${n} ${(v.outs>>k)&1?'ON':'OFF'}`);
+}
+let DEV=[];
+function driveEvent(t){const d=new Date();const s=d.toTimeString().slice(0,8);DEV.unshift(s+'  '+t);DEV=DEV.slice(0,40);
+  $('devents').innerHTML=DEV.map(x=>`<div>${esc(x)}</div>`).join('');if(LOG)LOG.pending.push(t);}
+const DT=v=>[['State',v.state],['Output freq',v.out==null?'-':v.out.toFixed(2)+' Hz'],['Output current',v.amps.toFixed(D.id.dp)+' A'],['% FLA',v.pct==null?'-':v.pct+' %'],
+  ['Output voltage',v.volts.toFixed(1)+' V'],['DC bus',v.bus+' V'],['Output power',v.kw+' kW'],['Freq reference',v.ref==null?'-':v.ref.toFixed(2)+' Hz'],
+  ['Torque ref',v.tq+' %'],['Inputs S8..S1',bits(v.ins,8)]];
+function drawDrive(v){
+  $('dstate').textContent=v.state;$('dstate').className='dstate '+(v.fault?'f':v.run?'r':'');
+  $('dtiles').innerHTML=DT(v).slice(1).map(([k,x])=>`<div class="dt"><span>${esc(k)}</span><b>${esc(x)}</b></div>`).join('');
+  $('dfault').textContent=v.faultName;
+  if(LOG){$('dlog').textContent=`Recording ${LOG.rows.length} rows, ${fmtDur(Date.now()/1000-LOG.t0)}`;}
+}
+const fmtDur=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+' h ':'')+m+' min '+(s%60)+' s';};
+
+// ------------------------------------------------------------ drive + meter logging
+let LOG=null,LOGS=store.get('aces_logs',[]);
+function logRow(v){
+  const m=M.connected&&M.last&&Date.now()/1000-M.t<3?M.last:null;
+  LOG.rows.push([v.t,v.state,v.ref,v.out,v.amps,v.pct,v.volts,v.bus,v.kw,v.tq,bits(v.ins,8),bits(v.outs,3),v.faultName,
+    m?(m.value!=null?m.text:(m.overload?'OL':'')):'',m?m.unit:'',m?m.func:'',LOG.pending.splice(0).join('; ')]);
+  if(Date.now()-LOG.saved>10000)saveLog();
+}
+function saveLog(){if(!LOG)return;LOG.saved=Date.now();try{localStorage.setItem('aces_log_current',JSON.stringify(LOG));$('dwarn').textContent='';}
+  catch(e){$('dwarn').textContent='Phone storage is full - this log is only in memory. Stop and share it soon.';}}
+$('drec').onclick=()=>{
+  if(LOG){if(!confirm('Stop recording?'))return;LOG.t1=Date.now()/1000;const s=JSON.parse(JSON.stringify(LOG));delete s.pending;
+    LOGS.unshift(s);LOGS=LOGS.slice(0,10);try{store.set('aces_logs',LOGS);localStorage.removeItem('aces_log_current');}catch(e){}
+    LOG=null;$('drec').textContent='Start recording';$('drec').className='primary';$('dlog').textContent='';drawLogs();return;}
+  if(!D.connected&&!M.connected){$('derr').textContent='Connect the drive and/or the meter first.';return;}
+  const name=$('dname').value.trim()||'Drive log';
+  LOG={name,t0:Date.now()/1000,rows:[],pending:[],saved:0,id:D.id?Object.assign({},D.id):null,meter:M.dev?M.dev.name:''};
+  $('drec').textContent='Stop recording';$('drec').className='danger';driveEvent('Recording started');
+  if(!D.connected)meterOnlyTick();
+};
+function meterOnlyTick(){if(!LOG||D.connected)return;               // meter-only log: one row per meter reading change, 0.5 s max rate
+  const v={t:Date.now()/1000,state:'',ref:null,out:null,amps:'',pct:null,volts:'',bus:'',kw:'',tq:'',ins:0,outs:0,faultName:''};
+  LOG.rows.push([v.t,'','','','','','','','','','','','',M.last?(M.last.value!=null?M.last.text:(M.last.overload?'OL':'')):'',M.last?M.last.unit:'',M.last?M.last.func:'',LOG.pending.splice(0).join('; ')]);
+  $('dlog').textContent=`Recording ${LOG.rows.length} rows (meter only), ${fmtDur(Date.now()/1000-LOG.t0)}`;
+  if(Date.now()-LOG.saved>10000)saveLog();setTimeout(meterOnlyTick,500);}
+function logCSV(L){
+  const q=x=>{x=x==null?'':String(x);return /[",\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x;};
+  const i=L.id,d=new Date(L.t0*1000);
+  const head=[`ACES Start-Up Readings - Drive log - ${L.name}`,
+    `${d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})} - ${d.toLocaleDateString('en-US',{weekday:'long'})} ${d.toTimeString().slice(0,8)}`,
+    i?`Drive ${i.name}, model code ${i.model.toString(16).toUpperCase().padStart(4,'0')}, software ${i.soft}, E2-01 ${i.fla} A, E1-04 ${i.e104} Hz`:'No drive',
+    L.meter?`Meter ${L.meter}`:'No meter',''];
+  const cols=['PC time','Elapsed (s)','State','Freq ref (Hz)','Output freq (Hz)','Output current (A)','Current (% FLA)','Output voltage (V)','DC bus (V)','Output power (kW)','Torque ref (%)','Inputs S8-S1','Outputs M3/M1/MA','Fault','Meter reading','Meter unit','Meter function','Event'];
+  const p=n=>String(n).padStart(2,'0');
+  const rows=L.rows.map(r=>{const t=new Date(r[0]*1000);return [`${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())} ${t.toTimeString().slice(0,8)}.${String(t.getMilliseconds()).padStart(3,'0')}`,(r[0]-L.t0).toFixed(1),...r.slice(1)];});
+  return head.map(q).join('\n')+'\n'+[cols,...rows].map(r=>r.map(q).join(',')).join('\n');
+}
+function logSummary(L){
+  const R=L.rows,n=R.length;if(!n)return 'No rows recorded.';
+  const col=k=>R.map(r=>r[k]).filter(x=>typeof x==='number');
+  const mx=a=>a.length?Math.max(...a):null,mn=a=>a.length?Math.min(...a):null;
+  const amps=col(4),pct=col(5),out=col(3),bus=col(7);
+  const pk=amps.length?R.find(r=>r[4]===mx(amps)):null;
+  const starts=R.filter((r,k)=>k&&r[1].startsWith('RUN')&&!R[k-1][1].startsWith('RUN')).length;
+  const ev=R.filter(r=>r[16]).map(r=>`  ${new Date(r[0]*1000).toTimeString().slice(0,8)}  ${r[16]}`);
+  const d=new Date(L.t0*1000);
+  const L2=[`${L.name}`,`${d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})} - ${d.toLocaleDateString('en-US',{weekday:'long'})}, ${d.toTimeString().slice(0,5)} to ${new Date((L.t1||R[n-1][0])*1000).toTimeString().slice(0,5)}, ${n} rows`];
+  if(L.id)L2.push(`Drive ${L.id.name}, E2-01 ${L.id.fla} A`);
+  if(amps.length)L2.push(`Peak current ${mx(amps)} A${pct.length?` (${mx(pct)} % FLA)`:''} at ${new Date(pk[0]*1000).toTimeString().slice(0,8)}`);
+  if(out.length)L2.push(`Output frequency ${mn(out)} to ${mx(out)} Hz`);
+  if(bus.length)L2.push(`DC bus ${mn(bus)} to ${mx(bus)} V`);
+  if(amps.length)L2.push(`Run starts: ${starts}`);
+  const mv=R.map(r=>parseFloat(r[13])).filter(x=>!isNaN(x));if(mv.length)L2.push(`Meter ${mn(mv)} to ${mx(mv)} ${R.find(r=>r[14])?.[14]||''}`);
+  if(ev.length)L2.push('','Events:',...ev.slice(0,60));
+  return L2.join('\n');
+}
+function drawLogs(){
+  $('dlogs').innerHTML=LOGS.length?LOGS.map((L,k)=>`<div class="hist"><h3>${esc(L.name)}</h3><div class="note">${esc(new Date(L.t0*1000).toLocaleString('en-US'))} - ${L.rows.length} rows, ${fmtDur((L.t1||L.t0)-L.t0)}</div>
+    <pre>${esc(logSummary(L))}</pre><div class="bar"><button class="primary" data-lshare="${k}">Share CSV</button><button data-lcopy="${k}">Copy summary</button><button data-ldel="${k}">Delete</button></div></div>`).join('')
+    :'<p class="note">Saved logs show up here (the last 10 are kept on this phone - share the CSV to keep one).</p>';
+}
+$('dlogs').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.lshare!==undefined){const L=LOGS[+b.dataset.lshare],csv=logCSV(L),p=n=>String(n).padStart(2,'0'),d=new Date(L.t0*1000);
+    const name=`${L.name.replace(/[^A-Za-z0-9 _-]+/g,'').trim().replace(/ +/g,'_')||'Drive_log'}_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;
+    try{const f=new File([csv],name,{type:'text/csv'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();}
+  if(b.dataset.lcopy!==undefined){const t=logSummary(LOGS[+b.dataset.lcopy]);try{await navigator.clipboard.writeText(t);b.textContent='Copied';}catch(x){}setTimeout(()=>b.textContent='Copy summary',1500);}
+  if(b.dataset.ldel!==undefined&&confirm('Delete this log?')){LOGS.splice(+b.dataset.ldel,1);store.set('aces_logs',LOGS);drawLogs();}
+});
+(()=>{try{const c=JSON.parse(localStorage.getItem('aces_log_current')||'null');
+  if(c&&c.rows&&c.rows.length){c.t1=c.rows[c.rows.length-1][0];c.name+=' (recovered)';delete c.pending;LOGS.unshift(c);store.set('aces_logs',LOGS);localStorage.removeItem('aces_log_current');}}catch(e){}})();
+drawLogs();
+$('bfilldrive').onclick=()=>{if(!D.id){$('err').textContent='Connect the drive on the Drive tab first.';return;}
+  if(!$('j_soft').value)$('j_soft').value=D.id.soft;$('j_soft').dispatchEvent(new Event('input'));};
+
+// ------------------------------------------------------------ tabs, start
+function tab(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+if(!navigator.bluetooth)$('nobt').style.display='block';
+$('ver').textContent=`Version ${VERSION}. Read only - nothing is sent to the meter. Readings and routines are kept on this phone.`;
+if(R){R.win=[];if(!R.done)R.hint=R.hint||takeText(R.steps[R.idx]||{group:'',label:''});}
+fillRoutines();draw();drawHist();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
