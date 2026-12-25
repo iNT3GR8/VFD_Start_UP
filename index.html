@@ -98,6 +98,8 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
   <p class="note">Take the readings in the order shown. Each one is captured when it holds steady. Lift the leads or open the clamp between readings.</p>
  </div>
  <div id="run" style="display:none">
+  <div class="row" style="align-items:center;margin-bottom:4px"><div class="note" id="rname" style="flex:3;margin:0"></div><button id="bchg" class="small" style="flex:0 0 auto">Change routine</button></div>
+  <div class="note" id="rswitch" style="color:var(--amber)"></div>
   <div class="hint" id="hint"></div>
   <table><tbody id="steps"></tbody></table>
   <div class="grp" id="grps"></div>
@@ -168,7 +170,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.3';
+const VERSION='1.4';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -337,6 +339,9 @@ const reportOrder=r=>r.steps.map((s,i)=>[s,i]).sort((a,b)=>((a[0].rpos||a[1]+1)-
 
 // ------------------------------------------------------------ drawing
 function draw(){
+  if(R){const sel=ROUT[+$('r_sel').value];
+    $('rname').textContent='Routine: '+R.spec.name;$('bchg').style.display=R.done?'none':'';
+    $('rswitch').textContent=(!R.done&&sel&&sel.name!==R.spec.name)?`You selected "${sel.name}". Tap Change routine to switch.`:'';}
   if(!R){$('setup').style.display='block';$('run').style.display='none';return;}
   $('setup').style.display='none';$('run').style.display='block';
   $('hint').textContent=R.hint;
@@ -357,8 +362,8 @@ $('steps').addEventListener('click',e=>{const b=e.target.closest('[data-retake]'
 
 function fillRoutines(){
   const o=ROUT.map((r,i)=>`<option value="${i}">${esc(r.name)}</option>`).join('');
-  const a=$('r_sel').value,b=$('e_sel').value;$('r_sel').innerHTML=o;$('e_sel').innerHTML=o;
-  if(a&&ROUT[a])$('r_sel').value=a;if(b&&ROUT[b])$('e_sel').value=b;showRoutine();
+  const a=$('r_sel').value||store.get('aces_rsel','0'),b=$('e_sel').value||a;$('r_sel').innerHTML=o;$('e_sel').innerHTML=o;
+  $('r_sel').value=ROUT[a]?a:'0';$('e_sel').value=ROUT[b]?b:$('r_sel').value;showRoutine();
 }
 const JOB=['j_site','j_equip','j_model','j_serial','j_soft'];
 JOB.forEach(id=>{$(id).value=store.get('aces_job',{})[id]||'';$(id).addEventListener('input',()=>{const j={};JOB.forEach(k=>j[k]=$(k).value);store.set('aces_job',j);});});
@@ -438,7 +443,12 @@ $('hist').addEventListener('click',async e=>{
 function showRoutine(){const r=ROUT[+$('e_sel').value]||ROUT[0];if(!r)return;
   $('e_name').value=r.name;$('e_settle').value=r.settle_s;$('e_tol').value=r.tol_pct;$('e_tola').value=r.tol_pct_a||3;
   $('e_steps').value=r.steps.map(x=>`${x.group} | ${x.label} | ${x.func}`+(x.rpos||x.report?` | ${x.rpos??''}`+(x.report?` | ${x.report}`:''):'')).join('\n');}
-$('e_sel').onchange=showRoutine;
+$('e_sel').onchange=()=>{showRoutine();$('r_sel').value=$('e_sel').value;store.set('aces_rsel',$('r_sel').value);draw();};
+$('r_sel').onchange=()=>{$('e_sel').value=$('r_sel').value;store.set('aces_rsel',$('r_sel').value);showRoutine();};
+$('bchg').onclick=()=>{
+  const n=R.steps.filter(s=>s.value!=null).length;
+  if(n&&!confirm(`Stop this ${R.spec.name}? The ${n} reading(s) taken so far are kept on the Results tab.`))return;
+  if(n)finish('finished early');R=null;save();draw();};
 $('enew').onclick=()=>{$('e_sel').value='';$('e_name').value='';$('e_settle').value=2;$('e_tol').value=1;$('e_tola').value=3;$('e_steps').value='Line voltage | L1-L2 | V AC\nLine voltage | L1-L3 | V AC\nLine voltage | L2-L3 | V AC';};
 $('esave').onclick=()=>{
   $('eerr').textContent=$('eok').textContent='';
