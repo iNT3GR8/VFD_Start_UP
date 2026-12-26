@@ -21,7 +21,7 @@ header h1{font-size:17px;margin:0;flex:1;color:#fff}
 .pill{padding:4px 10px;border-radius:12px;font-size:13px;font-weight:700;background:#303b46;color:#fff}
 .pill.on{background:#17613f}.pill.wait{background:#8a5a00}
 nav{display:flex;gap:4px;padding:8px 12px 0}
-nav button{flex:1;font-size:14px;padding:8px 4px;border-radius:8px 8px 0 0;background:#303b46;color:var(--mute);border:1px solid var(--line);border-bottom:0}
+nav button{flex:1;font-size:13px;padding:8px 2px;border-radius:8px 8px 0 0;background:#303b46;color:var(--mute);border:1px solid var(--line);border-bottom:0}
 nav button.on{background:var(--card);color:#fff;font-weight:700}
 main{padding:0 12px 40px}
 section{display:none;background:var(--card);border:1px solid var(--line);border-radius:0 0 12px 12px;padding:14px}
@@ -75,7 +75,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
  <span id="conn" class="pill">Not connected</span>
  <button id="bconn" class="primary small">Connect meter</button>
 </header>
-<nav><button data-t="read" class="on">Readings</button><button data-t="single">Single</button><button data-t="drive">Drive</button><button data-t="results">Results</button><button data-t="routines">Routines</button></nav>
+<nav><button data-t="read" class="on">Readings</button><button data-t="single">Single</button><button data-t="drive">Drive</button><button data-t="params">Params</button><button data-t="results">Results</button><button data-t="routines">Routines</button></nav>
 <main>
 <section id="read" class="on">
  <div id="nobt" class="unsupported" style="display:none">This browser can't use Bluetooth. On iPhone, open this page in the <b>Bluefy</b> browser (free on the App Store). On Android or Windows, use Chrome or Edge.</div>
@@ -147,6 +147,19 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
  <div id="dlogs"></div>
 </section>
 
+<section id="params">
+ <p class="note">Reads every parameter through the Bluetooth keypad (connect on the Drive tab first) and lists the ones that differ from the factory default for this drive size. Read only - nothing is written to the drive. Live monitoring pauses while it reads.</p>
+ <div class="row">
+  <div><label for="pfam">Drive family</label><select id="pfam"><option value="auto">Auto (from keypad name)</option><option value="ga800">GA800 / GA700</option><option value="ga500">GA500</option><option value="fp605">FP605</option><option value="iqpump605">iQpump605</option></select></div>
+  <div><label for="pname">Name</label><input id="pname" placeholder="Line B godet 3"></div>
+ </div>
+ <div class="bar"><button id="pread" class="primary">Read all parameters</button><button id="pstop" disabled>Stop</button></div>
+ <div class="ok" id="pprog"></div><div class="err" id="perr"></div>
+ <div id="pview"></div>
+ <h3 style="margin-top:18px">Saved parameter sets</h3>
+ <div id="psets"></div>
+</section>
+
 <section id="results">
  <div id="hist"></div>
 </section>
@@ -170,7 +183,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.4';
+const VERSION='1.6';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -209,7 +222,7 @@ function parseDisplay(dv){
     if(v==='0L'||v==='OL'){o.overload=true;o.display=('OL '+u+' '+acdc.toLowerCase()).trim();}
     else if(!v.startsWith('--')){o.value=parseFloat(v);let mult=1;
       if(u.length>1&&MULT[u[0]]!==undefined&&['OHM','V','A','HZ','F'].includes(u.slice(1).toUpperCase()))mult=MULT[u[0]];
-      o.base=Math.round(o.value*mult*1e6)/1e6;}}
+      o.base=Number((o.value*mult).toPrecision(6));}}
   return o;
 }
 function funcOf(d,st){
@@ -505,12 +518,12 @@ function yOnData(e){
   }
   if(D.buf.length&&D.buf[0]!==1)D.buf=[];
 }
-async function yRead(addrs){
+async function yRead(addrs,ms=1500){
   const out=[];
   for(let i=0;i<addrs.length;i+=4){                       // 4 addresses per request = one 20-byte write
     const part=addrs.slice(i,i+4),msg=yFrame(part);
     const data=await new Promise(async(res)=>{
-      const t=setTimeout(()=>{D.wait=null;res(null);},1500);
+      const t=setTimeout(()=>{D.wait=null;res(null);},ms);
       D.wait=d=>{clearTimeout(t);res(d);};
       try{D.tx.writeValueWithoutResponse?await D.tx.writeValueWithoutResponse(msg):await D.tx.writeValue(msg);}catch(e){clearTimeout(t);D.wait=null;res(null);}
     });
@@ -566,6 +579,7 @@ const DCOLS=['State','Freq ref (Hz)','Output freq (Hz)','Output current (A)','Cu
 async function drivePoll(){
   D.busy=true;
   while(D.want){
+    if(D.pause){D.idle=true;await new Promise(r=>setTimeout(r,150));continue;}D.idle=false;
     if(!D.connected){await new Promise(r=>setTimeout(r,500));continue;}
     const r=await yRead([0x0020,0x0023,0x0026,0x003F,0x0045,0x0046,0x0047,0x0048,0x0049,0x004A,0x004B,0x0080]);
     const now=Date.now()/1000;
@@ -574,9 +588,9 @@ async function drivePoll(){
     const [st,ref,cur,outp,volts,bus,pw,tq,ins,outs,dstat,u201]=r,i=D.id;
     const run=st&1,fault=(st>>3)&1,ready=(st>>2)&1,alarm=(dstat>>6)&1;
     const hz=i.o103===0?s16(ref)/100:(i.o103===1&&i.e104?s16(ref)/10000*i.e104:null);
-    const amps=cur/10**i.dp;
+    const amps=cur/10;                       // 0026h is 0.1 A on every drive size (E2-01 uses dp; this does not)
     const v={t:now,run,fault,ready,alarm,ref:hz==null?null:+hz.toFixed(2),out:i.e104?+(outp/10000*i.e104).toFixed(2):null,
-      amps:+amps.toFixed(i.dp),pct:i.fla?+(100*amps/i.fla).toFixed(1):null,volts:volts/10,bus,kw:+(s16(pw)*i.pkw).toFixed(2),tq:s16(tq)/10,
+      amps:+amps.toFixed(1),pct:i.fla?+(100*amps/i.fla).toFixed(1):null,volts:volts/10,bus,kw:+(s16(pw)*i.pkw).toFixed(2),tq:s16(tq)/10,
       ins,outs,code:fault?u201:0};
     v.state=(fault?'FAULT':run?'RUN':'STOP')+(alarm?' / ALARM':'');
     v.faultName=fault&&u201?`${YFAULT[u201]||'see fault table'} (${u201.toString(16).toUpperCase().padStart(4,'0')}h)`:'';
@@ -603,7 +617,7 @@ function driveEvent(t){const d=new Date();const s=d.toTimeString().slice(0,8);DE
 function outNames(){return /^GA50/.test(D.dev&&D.dev.name||'')?[[0,'MA-MB-MC'],[1,'P1-C1'],[2,'P2-C2']]
   :[[0,'MD-ME-MF'],[1,'M1-M2'],[2,'M3-M4'],[7,'MA-MB-MC']];}
 const outsOn=v=>outNames().filter(([k])=>(v.outs>>k)&1).map(([,n])=>n).join(' ')||'none';
-const DT=v=>[['State',v.state],['Output freq',v.out==null?'-':v.out.toFixed(2)+' Hz'],['Output current',v.amps.toFixed(D.id.dp)+' A'],['% FLA',v.pct==null?'-':v.pct+' %'],
+const DT=v=>[['State',v.state],['Output freq',v.out==null?'-':v.out.toFixed(2)+' Hz'],['Output current',v.amps.toFixed(1)+' A'],['% FLA',v.pct==null?'-':v.pct+' %'],
   ['Output voltage',v.volts.toFixed(1)+' V'],['DC bus',v.bus+' V'],['Output power',v.kw+' kW'],['Freq reference',v.ref==null?'-':v.ref.toFixed(2)+' Hz'],
   ['Torque ref',v.tq+' %'],['Inputs S8..S1',bits(v.ins,8)]];
 function drawDrive(v){
@@ -758,6 +772,128 @@ $('sshare').onclick=async()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();};
 $('sclear').onclick=()=>{if(SL.length&&confirm('Clear all single readings? Share or copy them first if you need them.')){SL=[];store.set('aces_single',SL);drawSingle();$('shint').textContent='';}};
 drawSingle();
+
+
+// ------------------------------------------------------------ parameters: read all over the keypad, modified vs default, save
+// Tables in params/*.json: [no, address, name, fmt, dp, unit, signed, defaults by o2-04 code, dp by o2-04 code].
+// Addresses from DriveWizard's own data, checked against the GA800 table (see ACES VFD Dashboard\param_tables).
+const PFAMS={ga800:'GA800 / GA700',ga500:'GA500',fp605:'FP605',iqpump605:'iQpump605'};
+let PT={},PS=store.get('aces_psets',[]),PCUR=null,PRUN=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hex4=n=>n.toString(16).toUpperCase().padStart(4,'0');
+function longDate(d){return `${d.toLocaleDateString('en-US',{month:'long'})} ${d.getDate()}, ${d.getFullYear()} - ${d.toLocaleDateString('en-US',{weekday:'long'})}`;}
+async function ptable(f){if(PT[f])return PT[f];
+  const r=await fetch('params/'+f+'.json');if(!r.ok)throw 'parameter table '+f+' not found';
+  const j=await r.json();j.rows=j.p.map(a=>({no:a[0],addr:a[1],name:a[2],fmt:a[3],dp:a[4],unit:a[5],signed:a[6],def:a[7]||{},dpm:a[8]||{}}));
+  j.sd=new Set(j.size_dependent||[]);return PT[f]=j;}
+function pfamAuto(){const n=(D.dev&&D.dev.name||'').toUpperCase(),s=D.id?+D.id.soft:0;
+  if(/^GA50/.test(n))return 'ga500';if(/^GA[78]/.test(n))return 'ga800';
+  if(/^FP605/.test(n))return s>=10000?'iqpump605':'fp605';      // iQpump605 runs 1xxxx software on the FP605 platform
+  if(/^IQ/.test(n))return 'iqpump605';return null;}
+function ptext(x,raw,s,rev){
+  if(raw==null)return '';
+  if(x.fmt==='hex')return hex4(raw);
+  if(x.fmt==='param')return rev[raw]||hex4(raw)+'h';
+  let dp=x.dpm[s.model]!=null?x.dpm[s.model]:x.dp;
+  if(x.unit==='A'&&PT[s.fam]&&PT[s.fam].sd.has(x.no)&&x.dpm[s.model]==null)dp=s.ampsdp;   // size-dependent current: same resolution as E2-01
+  const v=x.signed&&raw>=32768?raw-65536:raw;return dp?(v/10**dp).toFixed(dp):String(v);}
+function pmod(s,T){
+  const rev={};T.rows.forEach(x=>rev[x.addr]=x.no);
+  const V=s.vals,o103=V['o1-03']??0,e104=(V['E1-04']??600)/10,o110=V['o1-10']??10000,rows=[],unk=[];
+  for(const x of [...T.rows].sort((a,b)=>a.no.toLowerCase()<b.no.toLowerCase()?-1:1)){
+    if(!(x.no in V)||x.no==='o2-04')continue;
+    const raw=V[x.no],d=x.def;let dflt;
+    if(s.model in d)dflt=d[s.model];
+    else if(T.sd.has(x.no)||!Object.keys(d).length){if(T.sd.has(x.no))unk.push({no:x.no,name:x.name,addr:x.addr,val:ptext(x,raw,s,rev),unit:x.unit});continue;}
+    else dflt=Object.values(d)[0];
+    let unit=x.unit;
+    if(x.no.startsWith('d1-')&&unit==='Hz'&&(o103===1||o103===3)&&e104){dflt=Math.round(dflt/100/e104*(o103===1?10000:o110));unit=o103===1?'%':'user units';}
+    if((x.no==='o1-10'||x.no==='o1-11')&&o103!==3)continue;
+    dflt&=0xFFFF;
+    if(raw!==dflt)rows.push({no:x.no,name:x.name,addr:x.addr,val:ptext(x,raw,s,rev),def:ptext(x,dflt,s,rev),unit});
+  }
+  return {rows,unk,rev};}
+async function preadAll(){
+  $('perr').textContent='';
+  if(!D.connected||!D.id){$('perr').textContent='Connect the drive on the Drive tab first.';return;}
+  const f=$('pfam').value==='auto'?pfamAuto():$('pfam').value;
+  if(!f){$('perr').textContent='Could not tell the drive family from the keypad name. Pick it in the list.';return;}
+  let T;try{T=await ptable(f);}catch(e){$('perr').textContent=String(e);return;}
+  const mon=D.last?DT(D.last).concat([['Outputs (U1-11)',outsOn(D.last)],['Fault',D.last.faultName||'none']]):[];
+  PRUN={stop:false};$('pread').disabled=true;$('pstop').disabled=false;keepAwake();
+  D.pause=true;for(let k=0;k<30&&D.busy&&!D.idle;k++)await sleep(100);
+  const rows=[...T.rows].sort((a,b)=>a.addr-b.addr),vals={},refused=[],t0=Date.now();
+  try{
+    for(let i=0;i<rows.length&&!PRUN.stop;i+=4){
+      if(!D.connected){$('pprog').textContent='Waiting for the keypad to reconnect...';for(let k=0;k<100&&!D.connected&&!PRUN.stop;k++)await sleep(200);
+        if(!D.connected)throw 'The keypad link dropped and did not come back.';}
+      const part=rows.slice(i,i+4),r=await yRead(part.map(x=>x.addr),1200);
+      if(r)part.forEach((x,k)=>vals[x.no]=r[k]);
+      else for(const x of part){const q1=D.connected?await yRead([x.addr],700):null;if(q1)vals[x.no]=q1[0];else refused.push(x.no);}
+      $('pprog').textContent=`Reading ${Math.min(i+4,rows.length)} of ${rows.length}  (${Math.round((Date.now()-t0)/1000)} s)`;
+    }
+  }catch(e){$('perr').textContent=String(e);}
+  finally{D.pause=false;$('pread').disabled=false;$('pstop').disabled=true;}
+  if(PRUN.stop){$('pprog').textContent='Stopped - nothing saved.';PRUN=null;return;}
+  PRUN=null;
+  if(Object.keys(vals).length<rows.length/2){$('perr').textContent=`Only ${Object.keys(vals).length} of ${rows.length} parameters answered - check the connection and the drive family, then read again.`;return;}
+  const model=hex4(vals['o2-04']??D.id.model);
+  const s={t:t0,name:$('pname').value.trim(),drive:(D.dev&&D.dev.name)||'',fam:f,model,soft:D.id.soft,ampsdp:D.id.dp,vals,refused,mon,job:store.get('aces_job',{})};
+  PS.unshift(s);PS=PS.slice(0,15);psave();PCUR=s;
+  $('pprog').textContent=`Read ${Object.keys(vals).length} parameters in ${Math.round((Date.now()-t0)/1000)} s. Saved on this phone.`;
+  pdraw();}
+const pq=x=>{x=x==null?'':String(x);return /[",\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x;};
+function phead(s,title){const d=new Date(s.t),j=s.job||{};
+  return [title,`Drive: ${s.drive}   Table: ${PFAMS[s.fam]}   Model code (o2-04): ${s.model}   Software: ${s.soft}`,
+    `Name: ${s.name||''}   Site: ${j.j_site||''}   Equipment: ${j.j_equip||''}   Drive serial: ${j.j_serial||''}`,
+    `Read ${longDate(d)} ${d.toTimeString().slice(0,8)} over the Bluetooth keypad (ACES Start-Up app ${VERSION})`].map(x=>[x]);}
+function pmodCSV(s,m){const L=phead(s,'Modified parameters (differ from the factory default for this drive size)');
+  L.push([`${Object.keys(s.vals).length} parameters read, ${s.refused.length} not readable, ${m.rows.length} modified`],[]);
+  L.push(['param','name','address','value','default','unit']);m.rows.forEach(r=>L.push([r.no,r.name,hex4(r.addr)+'h',r.val,r.def,r.unit]));
+  if(m.unk.length){L.push([],['Size-dependent parameters - default for this drive size not on file (current values)']);m.unk.forEach(r=>L.push([r.no,r.name,hex4(r.addr)+'h',r.val,'',r.unit]));}
+  if(s.mon.length){L.push([],['Monitors at read time']);s.mon.forEach(r=>L.push(r));}
+  return L.map(r=>r.map(pq).join(',')).join('\n');}
+function pallCSV(s,T,m){const L=phead(s,'All parameters');L.push([],['param','name','address','raw','value','unit']);
+  [...T.rows].sort((a,b)=>a.no.toLowerCase()<b.no.toLowerCase()?-1:1).forEach(x=>{if(x.no in s.vals)L.push([x.no,x.name,hex4(x.addr)+'h',s.vals[x.no],ptext(x,s.vals[x.no],s,m.rev),x.unit]);});
+  if(s.refused.length)L.push([],['Not readable (hidden for this setup or not on this software)'],[s.refused.join(' ')]);
+  if(s.mon.length){L.push([],['Monitors at read time']);s.mon.forEach(r=>L.push(r));}
+  return L.map(r=>r.map(pq).join(',')).join('\n');}
+function ploader(s,m){const d=new Date(s.t),j=s.job||{};
+  return JSON.stringify({title:`${s.name||s.drive} - phone copy ${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${d.toTimeString().slice(0,5)}`,node:null,serial:j.j_serial||'',model:s.drive,
+    family:s.fam,o2_04_expect:s.model,o2_04_reject:[],
+    source:`Read over the Bluetooth keypad with the ACES Start-Up app ${VERSION}, ${longDate(d)} ${d.toTimeString().slice(0,8)}. Modified parameters plus size-dependent values.`,
+    parameters:[...m.rows,...m.unk].map(r=>({param:r.no,value:r.val})),
+    after_load:['Power-cycle the drive if H5 was written.','This copy includes the E2 motor data. On a replacement drive, auto-tune anyway if possible.','Run check again - every line should read ok.']},null,1);}
+function pfname(s,kind,ext){const d=new Date(s.t),p=n=>String(n).padStart(2,'0');
+  const base=(s.name||s.drive||'Drive').replace(/[^A-Za-z0-9 _-]/g,'').trim().replace(/\s+/g,'_')||'Drive';
+  return `${base}_${kind}_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.${ext}`;}
+async function pshare(name,text,type){
+  try{const f=new File([text],name,{type});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();}
+function psave(){try{localStorage.setItem('aces_psets',JSON.stringify(PS));}catch(e){$('perr').textContent='Phone storage is full - share and delete some older parameter sets.';}}
+async function pdraw(){
+  drawPsets();const s=PCUR;if(!s){$('pview').innerHTML='';return;}
+  let T;try{T=await ptable(s.fam);}catch(e){$('pview').innerHTML=`<div class="err">${esc(e)}</div>`;return;}
+  const m=pmod(s,T),d=new Date(s.t);
+  $('pview').innerHTML=`<div class="hist"><h3>${esc(s.name||s.drive)}</h3>
+   <div class="note">${esc(s.drive)} &nbsp;·&nbsp; ${esc(PFAMS[s.fam])} table &nbsp;·&nbsp; model code ${esc(s.model)} &nbsp;·&nbsp; software ${esc(s.soft)}<br>${esc(longDate(d))} ${d.toTimeString().slice(0,8)}<br>
+   ${Object.keys(s.vals).length} read, ${s.refused.length} not readable, <b>${m.rows.length} modified</b>${m.unk.length?`, ${m.unk.length} size-dependent`:''}</div>
+   <table><tr><th>Parameter</th><th>Value</th><th>Default</th></tr>${m.rows.map(r=>`<tr><td><b>${esc(r.no)}</b><span class="g">${esc(r.name)}</span></td><td class="val">${esc(r.val)} <small>${esc(r.unit)}</small></td><td>${esc(r.def)}</td></tr>`).join('')||'<tr><td colspan="3">Everything is at factory default.</td></tr>'}</table>
+   ${m.unk.length?`<details style="margin-top:10px"><summary>Size-dependent parameters (${m.unk.length}) - default for this size not on file</summary><table>${m.unk.map(u=>`<tr><td><b>${esc(u.no)}</b><span class="g">${esc(u.name)}</span></td><td class="val">${esc(u.val)} <small>${esc(u.unit)}</small></td></tr>`).join('')}</table></details>`:''}
+   ${s.mon.length?`<details style="margin-top:10px"><summary>Monitors at read time</summary><table>${s.mon.map(([k,v])=>`<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></details>`:''}
+   <div class="bar"><button id="pcsv" class="primary">Share modified CSV</button><button id="pall">Share all parameters CSV</button><button id="pload">Share loader file</button></div>
+   <p class="note">The loader file is for the ACES VFD Dashboard on the Surface, which writes it to a drive over RS-485 or Ethernet.</p></div>`;
+  $('pcsv').onclick=()=>pshare(pfname(s,'modified','csv'),pmodCSV(s,m),'text/csv');
+  $('pall').onclick=()=>pshare(pfname(s,'all_params','csv'),pallCSV(s,T,m),'text/csv');
+  $('pload').onclick=()=>pshare(pfname(s,'loader','json'),ploader(s,m),'application/json');}
+function drawPsets(){
+  $('psets').innerHTML=PS.length?PS.map((s,i)=>{const d=new Date(s.t);return `<div class="hist"><b>${esc(s.name||s.drive)}</b><div class="note">${esc(longDate(d))} ${d.toTimeString().slice(0,5)} &nbsp;·&nbsp; ${esc(PFAMS[s.fam])} &nbsp;·&nbsp; ${Object.keys(s.vals).length} read</div>
+    <div class="bar"><button class="small" data-pv="${i}">Open</button><button class="small danger" data-pd="${i}">Delete</button></div></div>`;}).join(''):'<p class="note">None yet.</p>';
+  document.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>{PCUR=PS[+b.dataset.pv];pdraw();$('pview').scrollIntoView();});
+  document.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{const k=+b.dataset.pd;if(confirm('Delete this saved parameter set? Share it first if you need it.')){if(PCUR===PS[k])PCUR=null;PS.splice(k,1);psave();pdraw();}});}
+$('pfam').value=store.get('aces_pfam','auto');$('pfam').onchange=()=>store.set('aces_pfam',$('pfam').value);
+$('pread').onclick=preadAll;$('pstop').onclick=()=>{if(PRUN)PRUN.stop=true;};
+drawPsets();
 
 // ------------------------------------------------------------ tabs, start
 function tab(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));}
