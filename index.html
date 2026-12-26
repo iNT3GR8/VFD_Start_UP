@@ -90,6 +90,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
    <div><label for="j_model">Drive model</label><input id="j_model" placeholder="GA80U4075ABM"></div>
    <div><label for="j_serial">Drive serial</label><input id="j_serial" placeholder="1W2640419340033"></div>
   </div>
+  <div class="row"><div><label for="j_tech">Technician</label><input id="j_tech" placeholder="Dan Carter"></div></div>
   <div class="row" style="align-items:flex-end">
    <div><label for="j_soft">Drive software (U1-25)</label><input id="j_soft" placeholder="read from drive"></div>
    <div><button id="bfilldrive" style="width:100%">Read from drive</button></div>
@@ -105,8 +106,10 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
   <table><tbody id="steps"></tbody></table>
   <div class="grp" id="grps"></div>
   <div class="bar" id="runbtns">
-   <button class="primary" id="bcap">Capture now</button><button id="bzero" style="display:none">0.0 A (regen)</button><button id="bskip">Skip</button><button id="bfin">Finish</button>
+   <button class="primary" id="bcap">Capture now</button><button id="bol" style="display:none">OL</button><button id="bzero" style="display:none">0.0 A (regen)</button><button id="bskip">Skip</button><button id="bfin">Finish</button>
   </div>
+  <div class="row" id="typebar" style="margin-top:8px;align-items:center"><input id="tval" inputmode="decimal" placeholder="Type a reading (meter without Bluetooth or no diode test)" style="flex:3"><button id="btype" style="flex:1">Enter</button></div>
+  <div class="err" id="rfail"></div>
   <div class="bar" id="donebtns" style="display:none">
    <button class="primary" id="bres">See results</button><button id="bnew">New start-up</button>
   </div>
@@ -174,7 +177,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
   <div><label for="e_tol">Voltage tolerance (%)</label><input id="e_tol" type="number" step="0.1" min="0.1" max="20"></div>
   <div><label for="e_tola">Current tolerance (%)</label><input id="e_tola" type="number" step="0.1" min="0.1" max="20"></div>
  </div>
- <label for="e_steps">Steps in the order you take them, one per line:<br>Group | Reading | Meter function | Report position | Report label (last two optional)</label>
+ <label for="e_steps">Steps in the order you take them, one per line:<br>Group | Reading | Meter function | Report position | Report label | Expected (last three optional)<br>Functions: V AC, V DC, A AC, A DC, Ohms, Diode. Expected: 0.3-0.6, OL, &lt;10 or &gt;5. A reading written "R/L1 &gt; +1" means red lead on R/L1, black lead on +1.</label>
  <textarea id="e_steps" rows="14" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px"></textarea>
  <div class="bar"><button class="primary" id="esave">Save routine</button><button id="edel">Delete</button><button id="ereset">Restore defaults</button></div>
  <div class="err" id="eerr"></div><div class="ok" id="eok"></div>
@@ -184,19 +187,34 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.6.1';
+const VERSION='1.7';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
 const FUNC={1:'V AC',2:'V DC',3:'A AC',4:'A DC',11:'Ohms'};
-const FUNCS=['V AC','V DC','A AC','A DC','Ohms'];
+const FUNCS=['V AC','V DC','A AC','A DC','Ohms','Diode'];
 const MULT={K:1e3,k:1e3,M:1e6,m:1e-3,u:1e-6,'\u00b5':1e-6,n:1e-9};
-const LEADS_ON={V:2.0,A:0.2,O:0.0}, ABS_TOL=0.2;
+const LEADS_ON={V:2.0,A:0.2,O:0.0,D:0.05}, ABS_TOL=0.2;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 
-const S=(g,l,f,p,r)=>Object.assign({group:g,label:l,func:f},p?{rpos:p}:{},r?{report:r}:{});
+const S=(g,l,f,p,r,x)=>Object.assign({group:g,label:l,func:f},p?{rpos:p}:{},r?{report:r}:{},x?{expect:x}:{});
+// Expected reading: "0.3-0.6" (range), "OL" (open), "<10" (at most), ">5" (at least)
+function parseExp(t){t=String(t||'').trim();if(!t)return null;
+  if(/^o\s*l$/i.test(t))return 'OL';
+  let m=/^<\s*=?\s*(-?\d*\.?\d+)$/.exec(t);if(m)return '<'+(+m[1]);
+  m=/^>\s*=?\s*(-?\d*\.?\d+)$/.exec(t);if(m)return '>'+(+m[1]);
+  m=/^(-?\d*\.?\d+)\s*(?:-|to)\s*(-?\d*\.?\d+)$/i.exec(t);if(m)return `${+m[1]}-${+m[2]}`;
+  throw `Expected reading "${t}": use a range like 0.3-0.6, OL, <10 or >5`;}
+function checkExp(e,v){if(!e)return null;
+  if(e==='OL')return v==='OL';
+  if(v==='OL')return false;
+  if(e[0]==='<')return v<=+e.slice(1);if(e[0]==='>')return v>=+e.slice(1);
+  const [a,b]=e.split(/-(?=\d|\.)/).map(Number);return v>=a&&v<=b;}
+const expText=(e,f)=>!e?'':e==='OL'?'OL':e[0]==='<'?`under ${e.slice(1)} ${unitOf(f)}`:e[0]==='>'?`over ${e.slice(1)} ${unitOf(f)}`:`${e.replace('-',' - ')} ${unitOf(f)}`;
+// "R/L1 > +1" = red lead on R/L1, black lead on +1
+const leads=l=>{const m=/^(.+?)\s+>\s+(.+)$/.exec(l||'');return m?{red:m[1],black:m[2]}:null;};
 const DEFAULTS=[
  {name:'Warranty extension start-up',settle_s:2,tol_pct:1,tol_pct_a:3,steps:[
   S('Drive input voltage','L1-L2','V AC',1),S('Drive input voltage','L1-L3','V AC',3,'L3-L1'),S('Drive input voltage','L2-L3','V AC',2),
@@ -206,8 +224,21 @@ const DEFAULTS=[
   S('Output current at full speed','T1','A AC',13),S('Output current at full speed','T2','A AC',14),S('Output current at full speed','T3','A AC',15)]},
  {name:'Three-phase voltage check',settle_s:2,tol_pct:1,tol_pct_a:3,steps:[
   S('Line voltage','L1-L2','V AC'),S('Line voltage','L1-L3','V AC'),S('Line voltage','L2-L3','V AC'),
-  S('Phase to ground','L1-G','V AC'),S('Phase to ground','L2-G','V AC'),S('Phase to ground','L3-G','V AC')]}];
+  S('Phase to ground','L1-G','V AC'),S('Phase to ground','L2-G','V AC'),S('Phase to ground','L3-G','V AC')]},
+ {name:"VFD failure checkout (won't run / won't power up)",settle_s:1.5,tol_pct:1,tol_pct_a:3,
+  notes:['If the DC bus fuse is open, at least one of the output transistors has failed.',
+   'When ordering new IGBT(s), always order a new gate firing board. The firing board could be the cause of the failure.'],
+  steps:[S('Safety: power off, locked out, charge lamp out','+1 > (-)','V DC',0,'DC bus voltage','<10'),
+   ...[['R/L1','+1','0.3-0.6'],['S/L2','+1','0.3-0.6'],['T/L3','+1','0.3-0.6'],['R/L1','(-)','OL'],['S/L2','(-)','OL'],['T/L3','(-)','OL'],
+       ['(-)','R/L1','0.3-0.6'],['(-)','S/L2','0.3-0.6'],['(-)','T/L3','0.3-0.6'],['+1','R/L1','OL'],['+1','S/L2','OL'],['+1','T/L3','OL']]
+     .map(([r,b,x])=>S('Input diodes',`${r} > ${b}`,'Diode',0,'',x)),
+   ...[['U/T1','+1','0.3-0.6'],['V/T2','+1','0.3-0.6'],['W/T3','+1','0.3-0.6'],['U/T1','(-)','OL'],['V/T2','(-)','OL'],['W/T3','(-)','OL'],
+       ['(-)','U/T1','0.3-0.6'],['(-)','V/T2','0.3-0.6'],['(-)','W/T3','0.3-0.6'],['+1','U/T1','OL'],['+1','V/T2','OL'],['+1','W/T3','OL']]
+     .map(([r,b,x])=>S('Output transistors',`${r} > ${b}`,'Diode',0,'',x))]}];
 let ROUT=store.get('aces_routines',null)||JSON.parse(JSON.stringify(DEFAULTS));
+{const seen=store.get('aces_defaults_seen',null)||ROUT.map(r=>r.name);       // add new built-in routines once, keep ones the user deleted deleted
+ DEFAULTS.forEach(d=>{if(!seen.includes(d.name)){if(!ROUT.some(r=>r.name===d.name))ROUT.push(JSON.parse(JSON.stringify(d)));seen.push(d.name);}});
+ store.set('aces_defaults_seen',seen);store.set('aces_routines',ROUT);}
 let HIST=store.get('aces_history',[]);
 
 // ------------------------------------------------------------ meter decoding
@@ -293,15 +324,19 @@ setInterval(()=>{if(M.connected&&Date.now()/1000-M.t>5){$('lf').textContent='No 
 
 // ------------------------------------------------------------ routine engine (same rules as the Surface dashboard)
 let R=store.get('aces_current',null);
-const unitOf=f=>({V:'V',A:'A',O:'ohm'})[f[0]];
+const unitOf=f=>({V:'V',A:'A',O:'ohm',D:'V'})[f[0]];
 const fmt=v=>v==null?'':(Math.abs(v)<10?String(+v.toFixed(3)):v.toFixed(1));
-const fv=s=>s.status==='regen'?'0.0':fmt(s.value);
+const fv=s=>s.status==='regen'?'0.0':s.value==='OL'?'OL':(s.func==='Diode'&&typeof s.value==='number')?s.value.toFixed(3):fmt(s.value);
 const du=u=>String(u||'').replace(/OHM$/i,'\u03a9');
-const takeText=st=>`Take ${st.group} ${st.label}`.trim();
-function lastValue(){for(let i=R.idx-1;i>=0;i--)if(R.steps[i].value!=null)return R.steps[i].value;return null;}
+const takeText=st=>{const l=leads(st.label);let t=l?`Red lead on ${l.red}, black lead on ${l.black}`:`Take ${st.group} ${st.label}`.trim();
+  if(st.expect==='OL')t+=' - expect OL: tap OL if the meter shows OL';
+  else if(st.expect&&st.expect[0]==='<')t+=` - expect ${expText(st.expect,st.func)}: tap Capture now`;
+  return t;};
+function lastValue(){for(let i=R.idx-1;i>=0;i--)if(typeof R.steps[i].value==='number')return R.steps[i].value;return null;}
 function feed(d,now){
-  const st=R.steps[R.idx];if(!st)return;const need=st.func,val=d.base;
-  if(d.func!==need){R.win=[];R.armed=true;R.hint=`Turn the dial to ${need} for ${st.label}`;return;}
+  const st=R.steps[R.idx];if(!st)return;const need=st.func,val=d.overload?null:d.base;
+  const fok=need==='Diode'?(d.func==='Diode'||d.func==='V DC'):d.func===need;
+  if(!fok){R.win=[];R.armed=true;R.hint=`Turn the dial to ${need} for ${st.label}`;return;}
   const on=LEADS_ON[need[0]];
   if(!R.armed){
     if(val==null||Math.abs(val)<=Math.max(on,0.05*Math.abs(lastValue()||0))){R.armed=true;R.win=[];R.hint=takeText(st);}
@@ -313,7 +348,7 @@ function feed(d,now){
   while(R.win.length>2&&now-R.win[1][0]>=R.spec.settle_s)R.win.shift();
   const vals=R.win.map(x=>x[1]),mean=vals.reduce((a,b)=>a+b,0)/vals.length;
   const pct=need[0]==='A'?(R.spec.tol_pct_a||3):R.spec.tol_pct;
-  const tol=Math.max(pct/100*Math.abs(mean),ABS_TOL);
+  const tol=Math.max(pct/100*Math.abs(mean),need==='Diode'?0.01:ABS_TOL);
   if(Math.max(...vals)-Math.min(...vals)>tol){R.win=[[now,val]];R.hint=`${st.label}: settling (${d.display})`;return;}
   if(now-R.win[0][0]<R.spec.settle_s||vals.length<3){R.hint=`${st.label}: settling (${d.display})`;return;}
   const cnt={};let best=vals[0];for(const v of vals){cnt[v]=(cnt[v]||0)+1;if(cnt[v]>cnt[best])best=v;}
@@ -321,7 +356,7 @@ function feed(d,now){
 }
 function stamp(){const d=new Date();return d.toTimeString().slice(0,8);}
 function capture(v,how){
-  const st=R.steps[R.idx];st.value=v;st.t=stamp();st.status=how;
+  const st=R.steps[R.idx];st.value=v;st.t=stamp();st.status=how;st.pass=checkExp(st.expect,v);
   R.win=[];R.armed=false;advance(R.idx+1);
   try{navigator.vibrate&&navigator.vibrate(80);}catch(e){}
   save();
@@ -330,7 +365,7 @@ function advance(i){
   while(i<R.steps.length&&(R.steps[i].value!=null||R.steps[i].status==='skipped'))i++;
   R.idx=i;
   if(i>=R.steps.length){finish('complete');return;}
-  R.hint=R.armed?takeText(R.steps[i]):'Lift the leads / open the clamp';
+  R.hint=R.armed||R.steps[i].func==='Diode'?takeText(R.steps[i]):'Lift the leads / open the clamp';
 }
 function finish(how){
   R.done=true;R.idx=R.steps.length;R.how=how;R.hint=how==='complete'?'Routine complete':'Routine finished';
@@ -343,7 +378,7 @@ function save(){const c=R?Object.assign({},R,{win:[]}):null;store.set('aces_curr
 function groups(r){
   const out=[],seen=[];r.steps.forEach(s=>{if(!seen.includes(s.group))seen.push(s.group);});
   for(const g of seen){const ss=r.steps.filter(s=>s.group===g);const vals=ss.filter(s=>s.value!=null).map(s=>s.value);
-    if(ss.length>=2&&new Set(ss.map(s=>s.func)).size===1){
+    if(ss.length>=2&&new Set(ss.map(s=>s.func)).size===1&&ss[0].func!=='Diode'&&!ss.some(s=>s.expect)){
       const avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null;
       const imb=vals.length===ss.length&&avg?Math.max(...vals.map(v=>Math.abs(v-avg)))/avg*100:null;
       out.push({group:g,unit:unitOf(ss[0].func),avg:avg==null?null:Math.round(avg*100)/100,imb:imb==null?null:Math.round(imb*100)/100});}}
@@ -362,16 +397,19 @@ function draw(){
   $('steps').innerHTML=R.steps.map((x,i)=>{
     const cur=i===R.idx&&!R.done,got=x.value!=null;
     const cls=cur?'cur':got?'got':x.status==='skipped'?'skip':'';
-    return `<tr class="${cls}"><td><b>${esc(x.label)}</b>${x.report?` <span class="g">report ${esc(x.report)}</span>`:''}<span class="g">${esc(x.group)}</span></td>
-      <td class="val">${got?esc(fv(x))+' '+esc(unitOf(x.func)):(x.status==='skipped'?'skipped':cur?'&#9654;':'')}</td>
-      <td><span class="g">${esc(x.func)}</span>${esc(x.t)}${x.status==='by hand'?'<span class="g">by hand</span>':''}${x.status==='regen'?'<span class="g">regen - set to 0</span>':''}</td>
+    const pf=x.pass===true?' <span style="color:var(--green)">PASS</span>':x.pass===false?' <span style="color:var(--bad)">FAIL</span>':'';
+    return `<tr class="${cls}"><td><b>${esc(x.label)}</b>${x.report?` <span class="g">report ${esc(x.report)}</span>`:''}<span class="g">${esc(x.group)}${x.expect?' · expect '+esc(expText(x.expect,x.func)):''}</span></td>
+      <td class="val"${x.pass===false?' style="color:var(--bad)"':''}>${got?esc(fv(x))+(x.value==='OL'?'':' '+esc(unitOf(x.func)))+pf:(x.status==='skipped'?'skipped':cur?'&#9654;':'')}</td>
+      <td><span class="g">${esc(x.func)}</span>${esc(x.t)}${x.status==='by hand'?'<span class="g">by hand</span>':''}${x.status==='typed'?'<span class="g">typed in</span>':''}${x.status==='regen'?'<span class="g">regen - set to 0</span>':''}</td>
       <td>${got||x.status==='skipped'?`<button class="small" data-retake="${i}">Retake</button>`:''}</td></tr>`;}).join('');
   $('grps').innerHTML=groups(R).map(g=>`<div>${esc(g.group)}: avg ${g.avg??'-'} ${esc(g.unit)}${g.imb!=null?`, imbalance <b>${g.imb}%</b>`:''}</div>`).join('');
-  $('runbtns').style.display=R.done?'none':'flex';
-  const cs=R.steps[R.idx];$('bzero').style.display=(!R.done&&cs&&cs.func[0]==='A')?'':'none';$('donebtns').style.display=R.done?'flex':'none';
+  $('runbtns').style.display=R.done?'none':'flex';$('typebar').style.display=R.done?'none':'flex';
+  const cs=R.steps[R.idx];$('bzero').style.display=(!R.done&&cs&&cs.func[0]==='A')?'':'none';
+  $('bol').style.display=(!R.done&&cs&&(cs.func==='Diode'||cs.func==='Ohms'||cs.expect==='OL'))?'':'none';
+  const nf=R.steps.filter(x=>x.pass===false).length;$('rfail').textContent=nf?`${nf} reading(s) outside the expected value`:'';$('donebtns').style.display=R.done?'flex':'none';
 }
 $('steps').addEventListener('click',e=>{const b=e.target.closest('[data-retake]');if(!b)return;const i=+b.dataset.retake;
-  const s=R.steps[i];s.value=null;s.t='';s.status='';R.done=false;R.armed=false;R.win=[];R.idx=i;
+  const s=R.steps[i];s.value=null;s.t='';s.status='';delete s.pass;R.done=false;R.armed=false;R.win=[];R.idx=i;
   R.hint=`Retake ${s.label}: lift the leads, then take it again`;save();draw();});
 
 function fillRoutines(){
@@ -379,18 +417,20 @@ function fillRoutines(){
   const a=$('r_sel').value||store.get('aces_rsel','0'),b=$('e_sel').value||a;$('r_sel').innerHTML=o;$('e_sel').innerHTML=o;
   $('r_sel').value=ROUT[a]?a:'0';$('e_sel').value=ROUT[b]?b:$('r_sel').value;showRoutine();
 }
-const JOB=['j_site','j_equip','j_model','j_serial','j_soft'];
+const JOB=['j_site','j_equip','j_model','j_serial','j_soft','j_tech'];
 JOB.forEach(id=>{$(id).value=store.get('aces_job',{})[id]||'';$(id).addEventListener('input',()=>{const j={};JOB.forEach(k=>j[k]=$(k).value);store.set('aces_job',j);});});
 $('bstart').onclick=()=>{
   const spec=ROUT[+$('r_sel').value];if(!spec)return;
-  R={id:Date.now(),spec:{name:spec.name,settle_s:spec.settle_s,tol_pct:spec.tol_pct,tol_pct_a:spec.tol_pct_a||3},
+  R={id:Date.now(),spec:{name:spec.name,settle_s:spec.settle_s,tol_pct:spec.tol_pct,tol_pct_a:spec.tol_pct_a||3,notes:spec.notes||[]},
      steps:spec.steps.map(s=>Object.assign({},s,{value:null,t:'',status:''})),idx:0,armed:true,win:[],hint:'',done:false,
-     started:new Date().toISOString(),meter:M.dev?M.dev.name:'',job:{site:$('j_site').value,equip:$('j_equip').value,model:$('j_model').value,serial:$('j_serial').value,soft:$('j_soft').value}};
+     started:new Date().toISOString(),meter:M.dev?M.dev.name:'',job:{site:$('j_site').value,equip:$('j_equip').value,model:$('j_model').value,serial:$('j_serial').value,soft:$('j_soft').value,tech:$('j_tech').value||'Dan Carter'},notes:spec.notes||[]};
   advance(0);save();draw();if(!M.connected)$('err').textContent='Connect the meter to start taking readings.';
 };
 $('bcap').onclick=()=>{$('err').textContent='';const st=R.steps[R.idx],d=M.last;
   if(!d||Date.now()/1000-M.t>3){$('err').textContent='No reading from the meter';return;}
-  if(d.func!==st.func){$('err').textContent=`The meter is on ${d.func||'?'}; ${st.label} needs ${st.func}`;return;}
+  const fok=st.func==='Diode'?(d.func==='Diode'||d.func==='V DC'):d.func===st.func;
+  if(!fok){$('err').textContent=`The meter is on ${d.func||'?'}; ${st.label} needs ${st.func}${st.func==='Diode'?' (no diode test on this meter? type the reading below)':''}`;return;}
+  if(d.overload){capture('OL','by hand');draw();return;}
   if(d.base==null){$('err').textContent=`No number on the meter (${d.display})`;return;}
   capture(d.base,'by hand');draw();};
 $('bzero').onclick=()=>{
@@ -402,6 +442,15 @@ $('bzero').onclick=()=>{
   for(const x of [st,...(all?rest:[])]){x.value=0;x.t=t;x.status='regen';}
   R.win=[];R.armed=true;advance(R.idx+1);save();draw();
 };
+$('bol').onclick=()=>{$('err').textContent='';const st=R.steps[R.idx];if(!st)return;
+  const d=M.last;if(d&&Date.now()/1000-M.t<3&&!d.overload&&d.base!=null&&st.func==='Diode'&&(d.func==='Diode'||d.func==='V DC')&&Math.abs(d.base)>0.05){
+    if(!confirm(`The meter shows ${d.display}, not OL. Record OL anyway?`))return;}
+  capture('OL',M.connected?'by hand':'typed');draw();};
+$('btype').onclick=()=>{$('err').textContent='';const st=R.steps[R.idx];if(!st)return;const t=$('tval').value.trim();
+  if(/^o\s*l$/i.test(t)){capture('OL','typed');$('tval').value='';draw();return;}
+  const v=parseFloat(t.replace(',','.'));if(!isFinite(v)){$('err').textContent='Type a number, or OL';return;}
+  capture(v,'typed');$('tval').value='';draw();};
+$('tval').addEventListener('keydown',e=>{if(e.key==='Enter')$('btype').click();});
 $('bskip').onclick=()=>{const st=R.steps[R.idx];st.status='skipped';R.win=[];advance(R.idx+1);save();draw();};
 $('bfin').onclick=()=>{if(confirm('Finish now? Readings not taken are left blank.')){finish('finished early');draw();}};
 $('bres').onclick=()=>tab('results');
@@ -414,22 +463,36 @@ function reportText(r){
   if(j.site||j.equip)L.push([j.site,j.equip].filter(Boolean).join(' - '));
   if(j.model||j.serial)L.push(`Drive ${j.model||''}${j.serial?'  S/N '+j.serial:''}`.trim());
   if(j.soft)L.push(`Drive software (U1-25): ${j.soft}`);
-  L.push('');let g=null;
+  if(j.tech)L.push(`Technician: ${j.tech}`);
+  L.push('');let g=null,n=0;
   for(const s of reportOrder(r)){
-    if(s.group!==g){g=s.group;L.push(g+':');}
-    L.push(`  ${(s.report||s.label).padEnd(7)} ${s.value!=null?fv(s)+' '+unitOf(s.func):'not taken'}${s.report?'  (taken as '+s.label+')':''}${s.status==='regen'?'  (drive regenerating - recorded as 0.0 A)':''}`);
+    if(s.group!==g){g=s.group;n=0;L.push(g+':');}n++;
+    const lp=leads(s.label),val=s.value!=null?fv(s)+(s.value==='OL'?'':' '+unitOf(s.func)):'not taken';
+    if(s.expect||lp){L.push(`  ${lp?String(n).padStart(2)+'. red '+lp.red.padEnd(5)+' black '+lp.black.padEnd(5):(s.report||s.label).padEnd(7)} ${val.padEnd(9)}`+
+      `${s.expect?' expect '+expText(s.expect,s.func):''}${s.pass===false?'   ** FAIL **':s.pass===true?'   ok':''}`);continue;}
+    L.push(`  ${(s.report||s.label).padEnd(7)} ${val}${s.report?'  (taken as '+s.label+')':''}${s.status==='regen'?'  (drive regenerating - recorded as 0.0 A)':''}`);
   }
+  const fails=r.steps.filter(s=>s.pass===false);
+  if(r.steps.some(s=>s.expect))L.push('',fails.length?`${fails.length} reading(s) outside the expected value: ${[...new Set(fails.map(s=>s.group))].join(', ')}`:'All readings taken are within the expected values.');
+  if(r.spec.notes&&r.spec.notes.length)L.push('',...r.spec.notes.map(x=>'* '+x));
   const gs=groups(r).filter(x=>x.imb!=null);
   if(gs.length){L.push('','Imbalance (largest difference from the average):');gs.forEach(x=>L.push(`  ${x.group}: avg ${x.avg} ${x.unit}, ${x.imb}%`));}
   return L.join('\n');
 }
 function reportCSV(r){
   const q=v=>/[",\n]/.test(String(v))?'"'+String(v).replace(/"/g,'""')+'"':String(v);
-  const rows=[['Group','Reading','Value','Unit','Meter function','Time','How','Taken as']];
-  reportOrder(r).forEach(s=>rows.push([s.group,s.report||s.label,s.value!=null?fv(s):'',unitOf(s.func),s.func,s.t,s.status||'not taken',s.report?s.label:'']));
+  const wk=r.steps.some(s=>s.expect||leads(s.label));
+  const rows=wk?[['Group','Step','Red (+) lead','Black (-) lead','Meter setting','Expected','Actual','Unit','Result','Time','How']]
+               :[['Group','Reading','Value','Unit','Meter function','Time','How','Taken as']];
+  let g=null,n=0;
+  reportOrder(r).forEach(s=>{if(s.group!==g){g=s.group;n=0;}n++;const lp=leads(s.label);
+    if(wk)rows.push([s.group,n,lp?lp.red:(s.report||s.label),lp?lp.black:'',s.func==='Diode'?'Diode check':s.func,s.expect?expText(s.expect,s.func):'',
+      s.value!=null?fv(s):'',s.value==='OL'?'':unitOf(s.func),s.pass===true?'PASS':s.pass===false?'FAIL':'',s.t,s.status||'not taken']);
+    else rows.push([s.group,s.report||s.label,s.value!=null?fv(s):'',unitOf(s.func),s.func,s.t,s.status||'not taken',s.report?s.label:'']);});
+  if(wk&&r.spec.notes&&r.spec.notes.length){rows.push([]);r.spec.notes.forEach(x=>rows.push(['* '+x]));}
   const gs=groups(r).filter(x=>x.imb!=null);if(gs.length){rows.push([]);rows.push(['Group','Average','Unit','Imbalance (%)']);gs.forEach(x=>rows.push([x.group,x.avg,x.unit,x.imb]));}
   const j=r.job||{};
-  return [`ACES Start-Up Readings - ${r.spec.name}`,`${new Date(r.started).toLocaleString('en-US')}`,[j.site,j.equip,j.model,j.serial,j.soft?'software '+j.soft:''].filter(Boolean).join(' / '),'']
+  return [`ACES Start-Up Readings - ${r.spec.name}`,`${new Date(r.started).toLocaleString('en-US')}`,[j.site,j.equip,j.model,j.serial,j.soft?'software '+j.soft:'',j.tech?'technician '+j.tech:''].filter(Boolean).join(' / '),'']
     .map(q).join('\n')+'\n'+rows.map(x=>x.map(q).join(',')).join('\n');
 }
 function fileName(r){const d=new Date(r.started),p=n=>String(n).padStart(2,'0');
@@ -456,7 +519,7 @@ $('hist').addEventListener('click',async e=>{
 // ------------------------------------------------------------ routine editor
 function showRoutine(){const r=ROUT[+$('e_sel').value]||ROUT[0];if(!r)return;
   $('e_name').value=r.name;$('e_settle').value=r.settle_s;$('e_tol').value=r.tol_pct;$('e_tola').value=r.tol_pct_a||3;
-  $('e_steps').value=r.steps.map(x=>`${x.group} | ${x.label} | ${x.func}`+(x.rpos||x.report?` | ${x.rpos??''}`+(x.report?` | ${x.report}`:''):'')).join('\n');}
+  $('e_steps').value=r.steps.map(x=>`${x.group} | ${x.label} | ${x.func}`+(x.rpos||x.report||x.expect?` | ${x.rpos||''}`+(x.report||x.expect?` | ${x.report||''}`:'')+(x.expect?` | ${x.expect}`:''):'')).join('\n');}
 $('e_sel').onchange=()=>{showRoutine();$('r_sel').value=$('e_sel').value;store.set('aces_rsel',$('r_sel').value);draw();};
 $('r_sel').onchange=()=>{$('e_sel').value=$('r_sel').value;store.set('aces_rsel',$('r_sel').value);showRoutine();};
 $('bchg').onclick=()=>{
@@ -473,20 +536,20 @@ $('esave').onclick=()=>{
     if(!(tol>=0.1&&tol<=20&&tola>=0.1&&tola<=20))throw 'Tolerance: 0.1 to 20 percent';
     const steps=$('e_steps').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
       const p=l.split('|').map(x=>x.trim());if(p.length<3)throw `"${l}" needs Group | Reading | Function`;
-      let f=p[2].toUpperCase().replace(/\s+/g,'');f={VAC:'V AC',VDC:'V DC',AAC:'A AC',ADC:'A DC',OHMS:'Ohms',OHM:'Ohms'}[f]||p[2];
+      let f=p[2].toUpperCase().replace(/\s+/g,'');f={VAC:'V AC',VDC:'V DC',AAC:'A AC',ADC:'A DC',OHMS:'Ohms',OHM:'Ohms',DIODE:'Diode',DIODECHECK:'Diode'}[f]||p[2];
       if(!FUNCS.includes(f))throw `"${p[1]}": function must be one of ${FUNCS.join(', ')}`;
       const s={group:p[0],label:p[1],func:f};if(p[3]){if(!/^\d+$/.test(p[3]))throw `"${p[1]}": report position must be a whole number`;s.rpos=+p[3];}
-      if(p[4]&&p[4]!==p[1])s.report=p[4];return s;});
+      if(p[4]&&p[4]!==p[1])s.report=p[4];if(p[5]){const e=parseExp(p[5]);if(e)s.expect=e;}return s;});
     if(!steps.length)throw 'The routine has no steps';
-    const r={name,settle_s:settle,tol_pct:tol,tol_pct_a:tola,steps};
     const i=$('e_sel').value===''?-1:+$('e_sel').value;
+    const r={name,settle_s:settle,tol_pct:tol,tol_pct_a:tola,steps};if(i>=0&&ROUT[i].notes)r.notes=ROUT[i].notes;
     if(i>=0)ROUT[i]=r;else ROUT.push(r);
     store.set('aces_routines',ROUT);fillRoutines();$('e_sel').value=String(i>=0?i:ROUT.length-1);showRoutine();$('eok').textContent='Saved.';
   }catch(x){$('eerr').textContent=x.message||x;}
 };
 $('edel').onclick=()=>{const i=+$('e_sel').value;if(ROUT.length<2){$('eerr').textContent='Keep at least one routine';return;}
   if(confirm('Delete '+ROUT[i].name+'?')){ROUT.splice(i,1);store.set('aces_routines',ROUT);$('e_sel').value='0';fillRoutines();}};
-$('ereset').onclick=()=>{if(confirm('Put the two built-in routines back? Your own routines are kept.')){
+$('ereset').onclick=()=>{if(confirm('Put the built-in routines back? Your own routines are kept.')){
   DEFAULTS.forEach(d=>{const i=ROUT.findIndex(r=>r.name===d.name);const c=JSON.parse(JSON.stringify(d));if(i>=0)ROUT[i]=c;else ROUT.push(c);});
   store.set('aces_routines',ROUT);fillRoutines();}};
 
