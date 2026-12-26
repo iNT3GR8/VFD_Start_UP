@@ -1,6 +1,6 @@
 // Offline cache for ACES Start-Up Readings. Change VERSION whenever the files change.
-const VERSION = 'startup-1.6';
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'params/ga800.json', 'params/ga500.json', 'params/fp605.json', 'params/iqpump605.json'];
+const VERSION = 'startup-1.6b';
+const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'params/ga800.json', 'params/ga500.json', 'params/fp605.json', 'params/iqpump605.json', 'probe.html'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)));
   self.skipWaiting();

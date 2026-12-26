@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ACES BLE Probe</title>
+<meta name="theme-color" content="#0b1117">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#111820;--card:#1b2632;--tile:#111b25;--field:#101923;--ink:#e9eff5;--mute:#a8b8c8;--line:#354454;--edge:#536577;--blue:#234c75;--blue2:#1f6fc0;--red:#c62828;--green:#7ee2a8;--amber:#ffd180;--bad:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{position:sticky;top:0;z-index:5;background:#0b1117;border-bottom:1px solid var(--line);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;flex:1;color:#fff}
+.pill{padding:4px 10px;border-radius:12px;font-size:13px;font-weight:700;background:#303b46;color:#fff}.pill.on{background:#17613f}.pill.wait{background:#8a5a00}
+main{padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+button{font:inherit;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--edge);background:var(--blue);color:#fff}
+button.primary{background:var(--blue2);border-color:#4a9be8;font-weight:700}button.danger{background:var(--red);border-color:#ef5350}
+button.small{min-height:34px;padding:4px 10px;font-size:14px}
+input,select{font:inherit;font-size:16px;padding:10px;border:1px solid var(--edge);border-radius:8px;width:100%;background:var(--field);color:#fff}
+label{display:block;font-size:13px;color:#b8c9d8;margin:8px 0 4px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.note{font-size:13px;color:var(--mute);margin:6px 0}.err{color:var(--bad);font-weight:700}
+.svc{border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0;background:var(--tile)}
+.svc h3{margin:0 0 4px;font-size:14px;color:var(--amber);word-break:break-all}
+.ch{border-top:1px solid var(--line);padding:6px 0}
+.ch code{font-size:12px;word-break:break-all;color:#cfe3ff}
+.props{font-size:12px;color:var(--mute)}
+.ch .bar{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.val{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--green);word-break:break-all;margin-top:4px}
+#log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;max-height:50vh;overflow:auto;background:var(--tile);border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all}
+#log .m{color:var(--amber);font-weight:700}#log .w{color:#9ecbff}
+</style>
+</head>
+<body>
+<header><h1>ACES BLE Probe</h1><span id="st" class="pill">Not connected</span></header>
+<main>
+<div class="card">
+ <p class="note">Finds any Bluetooth LE device, lists its services and characteristics, turns on every notification and logs what arrives (hex and text). Use it to learn how a new meter or adapter talks. Run it in <b>Bluefy</b>, and close the device's own app first - most take one connection at a time.</p>
+ <label for="name">Name starts with (blank = show every device)</label>
+ <input id="name" placeholder="e.g. Fluke, DSD, GA500" autocapitalize="off" autocorrect="off">
+ <label for="extra">Extra service UUIDs to try (optional, comma separated)</label>
+ <input id="extra" placeholder="ffe0, 6e400001-b5a3-f393-e0a9-e50e24dcca9e" autocapitalize="off" autocorrect="off">
+ <div class="row" style="margin-top:10px"><button id="bscan" class="primary">Scan and connect</button><button id="bdis" disabled>Disconnect</button></div>
+ <div class="err" id="err"></div>
+ <div class="note" id="dinfo"></div>
+</div>
+<div class="card"><b>Services</b><div id="svcs" class="note">Connect to a device first.</div></div>
+<div class="card">
+ <b>Mark the log</b>
+ <p class="note">Type what the meter shows, then tap Mark, so each burst of data can be matched to a known reading.</p>
+ <div class="row"><input id="mark" placeholder="9.24 V DC (9 V battery)"><button id="bmark">Mark</button></div>
+</div>
+<div class="card">
+ <b>Write</b>
+ <div class="row"><select id="wch"><option value="">(no writable characteristic)</option></select></div>
+ <div class="row" style="margin-top:8px"><input id="whex" placeholder="hex bytes, e.g. 01 03 00 20 00 01" autocapitalize="off" autocorrect="off"><button id="bwrite">Send</button></div>
+ <label><input type="checkbox" id="wcrc" style="width:auto"> add Modbus CRC16 (low byte first)</label>
+</div>
+<div class="card">
+ <div class="row" style="align-items:center"><b style="flex:1 1 auto">Log</b><button id="bshare" class="small">Share log</button><button id="bclear" class="small danger">Clear</button></div>
+ <label><input type="checkbox" id="dedupe" checked style="width:auto"> hide repeats (show only when a value changes)</label>
+ <div id="log"></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Web Bluetooth only exposes services that were named before connecting, so this list covers the
+// usual serial-over-BLE modules, the devices we already know, and the standard services.
+const KNOWN={
+ 'b6981800-7562-11e2-b50d-00163e46f8fe':'Fluke Connect',
+ '0003cdd0-0000-1000-8000-00805f9b0131':'Yaskawa Bluetooth keypad',
+ '0000ffe0-0000-1000-8000-00805f9b34fb':'Serial (HM-10 / FFE0 style - DSD TECH and similar)',
+ '0000fff0-0000-1000-8000-00805f9b34fb':'Serial (FFF0 style)',
+ '0000ffb0-0000-1000-8000-00805f9b34fb':'Serial (FFB0 style)',
+ '0000ff00-0000-1000-8000-00805f9b34fb':'Vendor FF00',
+ '0000fee7-0000-1000-8000-00805f9b34fb':'Vendor FEE7',
+ '0000ae00-0000-1000-8000-00805f9b34fb':'Vendor AE00',
+ '6e400001-b5a3-f393-e0a9-e50e24dcca9e':'Nordic UART',
+ '49535343-fe7d-4ae5-8fa9-9fafd205e455':'Microchip transparent UART',
+ '0000180a-0000-1000-8000-00805f9b34fb':'Device information',
+ '0000180f-0000-1000-8000-00805f9b34fb':'Battery',
+ '00001800-0000-1000-8000-00805f9b34fb':'Generic access',
+ '00001801-0000-1000-8000-00805f9b34fb':'Generic attribute',
+ '0000fe59-0000-1000-8000-00805f9b34fb':'Nordic DFU'};
+const CHNAME={'00002a29-0000-1000-8000-00805f9b34fb':'Manufacturer','00002a24-0000-1000-8000-00805f9b34fb':'Model number',
+ '00002a25-0000-1000-8000-00805f9b34fb':'Serial number','00002a26-0000-1000-8000-00805f9b34fb':'Firmware','00002a27-0000-1000-8000-00805f9b34fb':'Hardware',
+ '00002a28-0000-1000-8000-00805f9b34fb':'Software','00002a19-0000-1000-8000-00805f9b34fb':'Battery level','00002a00-0000-1000-8000-00805f9b34fb':'Device name'};
+let dev=null,chars=[],LOG=[],last={},t0=0;
+const hex=dv=>{let s=[];for(let i=0;i<dv.byteLength;i++)s.push(dv.getUint8(i).toString(16).padStart(2,'0'));return s.join(' ');};
+const txt=dv=>{let s='';for(let i=0;i<dv.byteLength;i++){const b=dv.getUint8(i);s+=b>=32&&b<127?String.fromCharCode(b):b===0xB5?'µ':'.';}return s;};
+const short=u=>u.startsWith('0000')&&u.endsWith('-0000-1000-8000-00805f9b34fb')?u.slice(4,8).toUpperCase():u;
+const stamp=()=>{const d=new Date();return d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0');};
+function log(kind,text){const line={t:stamp(),kind,text};LOG.push(line);if(LOG.length>5000)LOG.shift();
+  const el=document.createElement('div');if(kind==='mark')el.className='m';if(kind==='write')el.className='w';
+  el.textContent=`${line.t} ${text}`;const L=$('log');L.appendChild(el);while(L.childNodes.length>600)L.removeChild(L.firstChild);L.scrollTop=L.scrollHeight;}
+function setSt(t,c){$('st').textContent=t;$('st').className='pill '+(c||'');}
+function uuidOf(s){s=s.trim().toLowerCase();if(!s)return null;if(/^[0-9a-f]{4}$/.test(s))return `0000${s}-0000-1000-8000-00805f9b34fb`;
+  if(/^[0-9a-f]{8}$/.test(s))return `${s}-0000-1000-8000-00805f9b34fb`;if(/^[0-9a-f-]{36}$/.test(s))return s;throw 'Not a UUID: '+s;}
+async function scan(){
+  $('err').textContent='';
+  if(!navigator.bluetooth){$('err').textContent='This browser cannot use Bluetooth. On iPhone open this page in Bluefy.';return;}
+  let extra=[];try{extra=$('extra').value.split(',').map(uuidOf).filter(Boolean);}catch(e){$('err').textContent=e;return;}
+  const opt=[...new Set([...Object.keys(KNOWN),...extra])];
+  const n=$('name').value.trim();
+  try{
+    dev=await navigator.bluetooth.requestDevice(n?{filters:[{namePrefix:n}],optionalServices:opt}:{acceptAllDevices:true,optionalServices:opt});
+  }catch(e){if(e&&e.name!=='NotFoundError')$('err').textContent='Bluetooth: '+(e.message||e);return;}
+  dev.addEventListener('gattserverdisconnected',()=>{setSt('Disconnected');log('info','*** disconnected');$('bdis').disabled=true;});
+  setSt('Connecting...','wait');
+  try{
+    const srv=await dev.gatt.connect();setSt(dev.name||'Connected','on');$('bdis').disabled=false;
+    t0=Date.now();log('info',`*** connected to "${dev.name||'(no name)'}" id ${dev.id}`);
+    $('dinfo').textContent=`Device name: ${dev.name||'(none)'}   id: ${dev.id}`;
+    await explore(srv);
+  }catch(e){setSt('Not connected');$('err').textContent='Connect failed: '+(e.message||e);}
+}
+async function explore(srv){
+  chars=[];last={};let html='';
+  let svcs=[];try{svcs=await srv.getPrimaryServices();}catch(e){$('svcs').innerHTML='<span class="err">No services visible. Add the device\'s service UUID under "Extra service UUIDs" and scan again.</span>';log('info','no services visible: '+(e.message||e));return;}
+  for(const s of svcs){
+    log('info',`service ${s.uuid}  ${KNOWN[s.uuid]||''}`);
+    html+=`<div class="svc"><h3>${esc(KNOWN[s.uuid]||'Unknown service')}<br><code>${esc(s.uuid)}</code></h3>`;
+    let cs=[];try{cs=await s.getCharacteristics();}catch(e){}
+    for(const c of cs){
+      const p=c.properties,props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
+      const i=chars.length;chars.push(c);
+      log('info',`  char ${c.uuid} [${props.join(', ')}] ${CHNAME[c.uuid]||''}`);
+      html+=`<div class="ch"><code>${esc(short(c.uuid))}</code> ${esc(CHNAME[c.uuid]||'')}<div class="props">${props.join(' · ')}</div>
+        <div class="bar">${p.read?`<button class="small" data-r="${i}">Read</button>`:''}${(p.notify||p.indicate)?`<button class="small" data-n="${i}">Notify on</button>`:''}</div><div class="val" id="v${i}"></div></div>`;
+    }
+    html+='</div>';
+  }
+  $('svcs').innerHTML=html||'No services visible.';
+  document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>readC(+b.dataset.r));
+  document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>notifyC(+b.dataset.n,b));
+  const w=chars.map((c,i)=>[c,i]).filter(([c])=>c.properties.write||c.properties.writeWithoutResponse);
+  $('wch').innerHTML=w.length?w.map(([c,i])=>`<option value="${i}">${esc(short(c.uuid))}${c.properties.writeWithoutResponse?' (no response)':''}</option>`).join(''):'<option value="">(no writable characteristic)</option>';
+  for(let i=0;i<chars.length;i++){const c=chars[i];
+    if(c.properties.read)await readC(i);
+    if(c.properties.notify||c.properties.indicate){const b=document.querySelector(`[data-n="${i}"]`);await notifyC(i,b);}}
+}
+async function readC(i){const c=chars[i];try{const v=await c.readValue();show(i,v,'read');}catch(e){log('info',`read ${short(c.uuid)} failed: ${e.message||e}`);}}
+async function notifyC(i,b){const c=chars[i];
+  try{c.addEventListener('characteristicvaluechanged',e=>show(i,e.target.value,'notify'));await c.startNotifications();if(b){b.textContent='Notifying';b.disabled=true;}
+    log('info',`notifications on ${short(c.uuid)}`);}catch(e){log('info',`notify ${short(c.uuid)} failed: ${e.message||e}`);}}
+function show(i,v,how){const c=chars[i],h=hex(v),t=txt(v),k=c.uuid;
+  const el=$('v'+i);if(el)el.textContent=`${h}\n${t}`;
+  if($('dedupe').checked&&how==='notify'&&last[k]===h)return;last[k]=h;
+  log(how,`${how==='read'?'READ  ':'NOTIFY'} ${short(k)} (${v.byteLength}) ${h}   |${t}|`);}
+const crc16=a=>{let c=0xFFFF;for(const b of a){c^=b;for(let i=0;i<8;i++)c=(c&1)?(c>>1)^0xA001:c>>1;}return c;};
+async function write(){
+  const i=$('wch').value;if(i===''){$('err').textContent='No writable characteristic.';return;}
+  const s=$('whex').value.replace(/0x/gi,'').replace(/[^0-9a-f]/gi,'');if(!s||s.length%2){$('err').textContent='Enter whole hex bytes.';return;}
+  let b=[];for(let k=0;k<s.length;k+=2)b.push(parseInt(s.slice(k,k+2),16));
+  if($('wcrc').checked){const c=crc16(b);b.push(c&255,c>>8);}
+  const c=chars[+i],data=new Uint8Array(b);$('err').textContent='';
+  try{for(let k=0;k<data.length;k+=20){const part=data.slice(k,k+20);
+      c.properties.writeWithoutResponse&&c.writeValueWithoutResponse?await c.writeValueWithoutResponse(part):await c.writeValue(part);}
+    log('write',`WRITE  ${short(c.uuid)} ${[...data].map(x=>x.toString(16).padStart(2,'0')).join(' ')}`);}
+  catch(e){$('err').textContent='Write failed: '+(e.message||e);}
+}
+async function share(){
+  const d=new Date(),p=n=>String(n).padStart(2,'0');
+  const name=`BLE_probe_${(dev&&dev.name||'device').replace(/[^A-Za-z0-9_-]/g,'_')}_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.txt`;
+  const text=`ACES BLE Probe log - ${d.toString()}\nDevice: ${dev&&dev.name||''}\n\n`+LOG.map(l=>`${l.t} ${l.text}`).join('\n');
+  try{const f=new File([text],name,{type:'text/plain'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download=name;document.body.appendChild(a);a.click();a.remove();
+}
+$('bscan').onclick=scan;
+$('bdis').onclick=()=>{try{dev&&dev.gatt.disconnect();}catch(e){}};
+$('bmark').onclick=()=>{const m=$('mark').value.trim();log('mark',`===== MARK: ${m||'(no text)'} =====`);$('mark').value='';};
+$('bwrite').onclick=write;$('bshare').onclick=share;
+$('bclear').onclick=()=>{if(confirm('Clear the log? Share it first if you need it.')){LOG=[];last={};$('log').innerHTML='';}};
+if(!navigator.bluetooth)$('err').textContent='This browser cannot use Bluetooth. On iPhone open this page in Bluefy.';
+</script>
+</body>
+</html>
