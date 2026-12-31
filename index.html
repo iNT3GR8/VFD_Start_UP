@@ -142,6 +142,12 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
   <div><label for="ddp">Current resolution</label><select id="ddp"><option value="auto">Auto</option><option value="2">0.01 A</option><option value="1">0.1 A</option></select></div>
   <div><label for="dname">Log name</label><input id="dname" placeholder="Line B godet start-up"></div>
  </div>
+ <div class="row">
+  <div><label for="psrc">Pressure readout</label><select id="psrc"><option value="off">Off</option><option value="pid">PID feedback (U5-01)</option><option value="a1">Terminal A1 (U1-13)</option><option value="a2">Terminal A2 (U1-14)</option></select></div>
+  <div><label for="pspan">Transmitter full scale</label><input id="pspan" inputmode="decimal" placeholder="60"></div>
+  <div><label for="punit">Unit</label><input id="punit" placeholder="psi"></div>
+ </div>
+ <p class="note">Pressure = the drive's 0-100 % signal (4-20 mA) times full scale. The first time, check it against U5-01 (or U1-13 / U1-14) on the keypad.</p>
  <p class="note">Check E2-01 above against the motor nameplate. If it is off by 10x, change the current resolution.</p>
  <div class="bar"><button id="drec" class="primary">Start recording</button></div>
  <div class="ok" id="dlog"></div><div class="err" id="dwarn"></div><div class="err" id="derr"></div>
@@ -187,7 +193,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.7.3';
+const VERSION='1.7.4';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -706,6 +712,11 @@ function driveGone(){
 function driveDisconnect(){D.want=false;try{D.dev&&D.dev.gatt.disconnect();}catch(e){}D.connected=false;setDConn('Not connected');$('bdconn').textContent='Connect drive';}
 $('bdconn').onclick=()=>D.want?driveDisconnect():driveConnect();
 $('ddp').value=D.dp;
+D.press=Object.assign({src:'off',span:60,unit:'psi'},store.get('aces_press',{}));
+$('psrc').value=D.press.src;$('pspan').value=D.press.span;$('punit').value=D.press.unit;
+const pSave=()=>{const sp=parseFloat($('pspan').value);D.press={src:$('psrc').value,span:isFinite(sp)&&sp>0?sp:60,unit:$('punit').value.trim()||'psi'};
+  store.set('aces_press',D.press);D.pressRetry=0;D.pressBad=false;if(D.last)drawDrive(D.last);};
+['psrc','pspan','punit'].forEach(id=>$(id).onchange=pSave);
 $('ddp').onchange=()=>{D.dp=$('ddp').value;store.set('aces_drive_dp',D.dp);if(D.connected&&D.id){const dp=D.dp==='auto'?D.id.auto:+D.dp;
   D.id.fla=D.id.fla*10**D.id.dp/10**dp;D.id.dp=dp;D.id.pkw=dp===1?0.1:0.01;drawDriveId();}};
 function drawDriveId(){const i=D.id;if(!i){$('did').textContent='';return;}
@@ -722,6 +733,14 @@ async function drivePoll(){
     const now=Date.now()/1000;
     if(!r){if(++D.miss===3){driveEvent('Drive not answering');$('dstate').textContent='NO ANSWER';}continue;}
     if(D.miss>=3)driveEvent('Drive answering again');D.miss=0;
+    let press=null,psp=null;const P=D.press;
+    if(P.src!=='off'&&Date.now()>=(D.pressRetry||0)){
+      // U5-01 PID feedback 0057h and U5-04 PID setpoint 0065h in 0.01 %; U1-13 A1 004Eh and U1-14 A2 004Fh in 0.1 %
+      const pr=await yRead(P.src==='pid'?[0x0057,0x0065]:[P.src==='a1'?0x004E:0x004F],900);
+      if(pr){const sc=P.src==='pid'?10000:1000;press=+(s16(pr[0])/sc*P.span).toFixed(1);if(P.src==='pid')psp=+(s16(pr[1])/sc*P.span).toFixed(1);
+        if(D.pressBad){driveEvent('Pressure readout answering');D.pressBad=false;}}
+      else{D.pressRetry=Date.now()+10000;if(!D.pressBad){driveEvent('Pressure monitor did not answer - retrying every 10 s');D.pressBad=true;}}
+    }
     const [st,ref,cur,outp,volts,bus,pw,tq,ins,outs,dstat,u201]=r,i=D.id;
     const run=st&1,fault=(st>>3)&1,ready=(st>>2)&1,alarm=(dstat>>6)&1;
     const hz=i.o103===0?s16(ref)/100:(i.o103===1&&i.e104?s16(ref)/10000*i.e104:null);
@@ -729,7 +748,7 @@ async function drivePoll(){
     const v={t:now,run,fault,ready,alarm,ref:hz==null?null:+hz.toFixed(2),out:i.e104?+(outp/10000*i.e104).toFixed(2):null,
       amps:+amps.toFixed(1),pct:i.fla?+(100*amps/i.fla).toFixed(1):null,volts:volts/10,bus,kw:+(s16(pw)*i.pkw).toFixed(2),tq:s16(tq)/10,
       ins,outs,code:fault?u201:0};
-    v.state=(fault?'FAULT':run?'RUN':'STOP')+(alarm?' / ALARM':'');
+    v.state=(fault?'FAULT':run?'RUN':'STOP')+(alarm?' / ALARM':'');v.press=press;v.psp=psp;
     v.faultName=fault&&u201?`${YFAULT[u201]||'see fault table'} (${u201.toString(16).toUpperCase().padStart(4,'0')}h)`:'';
     driveEvents(v);D.last=v;D.prev=v;drawDrive(v);
     if(LOG)logRow(v);
@@ -756,7 +775,8 @@ function outNames(){return /^GA50/.test(D.dev&&D.dev.name||'')?[[0,'MA-MB-MC'],[
 const outsOn=v=>outNames().filter(([k])=>(v.outs>>k)&1).map(([,n])=>n).join(' ')||'none';
 const DT=v=>[['State',v.state],['Output freq',v.out==null?'-':v.out.toFixed(2)+' Hz'],['Output current',v.amps.toFixed(1)+' A'],['% FLA',v.pct==null?'-':v.pct+' %'],
   ['Output voltage',v.volts.toFixed(1)+' V'],['DC bus',v.bus+' V'],['Output power',v.kw+' kW'],['Freq reference',v.ref==null?'-':v.ref.toFixed(2)+' Hz'],
-  ['Torque ref',v.tq+' %'],['Inputs S8..S1',bits(v.ins,8)]];
+  ['Torque ref',v.tq+' %'],['Inputs S8..S1',bits(v.ins,8)]]
+  .concat(D.press.src==='off'?[]:[['Pressure',v.press==null?'-':v.press.toFixed(1)+' '+D.press.unit]].concat(D.press.src==='pid'?[['Pressure setpoint',v.psp==null?'-':v.psp.toFixed(1)+' '+D.press.unit]]:[]));
 function drawDrive(v){
   $('dstate').textContent=v.state;$('dstate').className='dstate '+(v.fault?'f':v.run?'r':'');
   $('dtiles').innerHTML=DT(v).slice(1).map(([k,x])=>`<div class="dt"><span>${esc(k)}</span><b>${esc(x)}</b></div>`).join('')
@@ -771,7 +791,8 @@ let LOG=null,LOGS=store.get('aces_logs',[]);
 function logRow(v){
   const m=M.connected&&M.last&&Date.now()/1000-M.t<3?M.last:null;
   LOG.rows.push([v.t,v.state,v.ref,v.out,v.amps,v.pct,v.volts,v.bus,v.kw,v.tq,bits(v.ins,8),outsOn(v),v.faultName,
-    m?(m.value!=null?m.text:(m.overload?'OL':'')):'',m?m.unit:'',m?m.func:'',LOG.pending.splice(0).join('; ')]);
+    m?(m.value!=null?m.text:(m.overload?'OL':'')):'',m?m.unit:'',m?m.func:'',LOG.pending.splice(0).join('; '),v.press??'',v.psp??'']);
+  if(D.press.src!=='off')LOG.punit=D.press.unit;
   if(Date.now()-LOG.saved>10000)saveLog();
 }
 function saveLog(){if(!LOG)return;LOG.saved=Date.now();try{localStorage.setItem('aces_log_current',JSON.stringify(LOG));$('dwarn').textContent='';}
@@ -798,7 +819,7 @@ function logCSV(L){
     `${d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})} - ${d.toLocaleDateString('en-US',{weekday:'long'})} ${d.toTimeString().slice(0,8)}`,
     i?`Drive ${i.name}, model code ${i.model.toString(16).toUpperCase().padStart(4,'0')}, software ${i.soft}, E2-01 ${i.fla} A, E1-04 ${i.e104} Hz`:'No drive',
     L.meter?`Meter ${L.meter}`:'No meter',''];
-  const cols=['PC time','Elapsed (s)','State','Freq ref (Hz)','Output freq (Hz)','Output current (A)','Current (% FLA)','Output voltage (V)','DC bus (V)','Output power (kW)','Torque ref (%)','Inputs S8-S1','Outputs ON','Fault','Meter reading','Meter unit','Meter function','Event'];
+  const cols=['PC time','Elapsed (s)','State','Freq ref (Hz)','Output freq (Hz)','Output current (A)','Current (% FLA)','Output voltage (V)','DC bus (V)','Output power (kW)','Torque ref (%)','Inputs S8-S1','Outputs ON','Fault','Meter reading','Meter unit','Meter function','Event',`Pressure (${L.punit||'psi'})`,`Pressure setpoint (${L.punit||'psi'})`];
   const p=n=>String(n).padStart(2,'0');
   const rows=L.rows.map(r=>{const t=new Date(r[0]*1000);return [`${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())} ${t.toTimeString().slice(0,8)}.${String(t.getMilliseconds()).padStart(3,'0')}`,(r[0]-L.t0).toFixed(1),...r.slice(1)];});
   return head.map(q).join('\n')+'\n'+[cols,...rows].map(r=>r.map(q).join(',')).join('\n');
