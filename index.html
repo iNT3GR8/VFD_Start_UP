@@ -127,7 +127,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
  <div class="hint" id="shint" style="font-size:20px"></div>
  <div class="err" id="serr"></div>
  <table><tbody id="slist"></tbody></table>
- <div class="bar"><button class="primary" id="scopy">Copy text</button><button id="sshare">Share CSV</button><button id="sclear">Clear list</button></div>
+ <div class="bar"><button class="primary" id="scopy">Copy text</button><button id="sshare">Share CSV</button><button id="spdf">PDF</button><button id="sclear">Clear list</button></div>
  <p class="note">Take reading waits for the meter to hold steady for 2 s, then records it. Capture now records what the meter shows right now (use it for OL, continuity, or a reading that keeps moving). The list is kept on this phone until you clear it.</p>
 </section>
 
@@ -187,7 +187,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.7';
+const VERSION='1.7.3';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -221,6 +221,15 @@ const DEFAULTS=[
   S('Input to ground','L1-GND','V AC',4),S('Input to ground','L2-GND','V AC',5),S('Input to ground','L3-GND','V AC',6),
   S('Output voltage','T1-T2','V AC',7),S('Output voltage','T1-T3','V AC',9,'T3-T1'),S('Output voltage','T2-T3','V AC',8),
   S('Drive input current','L1','A AC',10),S('Drive input current','L2','A AC',11),S('Drive input current','L3','A AC',12),
+  S('Output current at full speed','T1','A AC',13),S('Output current at full speed','T2','A AC',14),S('Output current at full speed','T3','A AC',15)]},
+ {name:'Warranty extension start-up (single-phase input)',settle_s:2,tol_pct:1,tol_pct_a:3,
+  notes:['Single-phase input on R/L1 and S/L2. The L3 lines of the Yaskawa start-up report (L2-L3, L3-L1, L3-GND, L3 current) are left blank.',
+   'A three-phase drive run from single-phase input must be sized / derated per Yaskawa for single-phase input.'],
+  steps:[
+  S('Drive input voltage','L1-L2','V AC',1),
+  S('Input to ground','L1-GND','V AC',4),S('Input to ground','L2-GND','V AC',5),
+  S('Output voltage','T1-T2','V AC',7),S('Output voltage','T1-T3','V AC',9,'T3-T1'),S('Output voltage','T2-T3','V AC',8),
+  S('Drive input current','L1','A AC',10),S('Drive input current','L2','A AC',11),
   S('Output current at full speed','T1','A AC',13),S('Output current at full speed','T2','A AC',14),S('Output current at full speed','T3','A AC',15)]},
  {name:'Three-phase voltage check',settle_s:2,tol_pct:1,tol_pct_a:3,steps:[
   S('Line voltage','L1-L2','V AC'),S('Line voltage','L1-L3','V AC'),S('Line voltage','L2-L3','V AC'),
@@ -382,7 +391,30 @@ function groups(r){
       const avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null;
       const imb=vals.length===ss.length&&avg?Math.max(...vals.map(v=>Math.abs(v-avg)))/avg*100:null;
       out.push({group:g,unit:unitOf(ss[0].func),avg:avg==null?null:Math.round(avg*100)/100,imb:imb==null?null:Math.round(imb*100)/100});}}
+  const sv=supplyOf(r);
+  if(sv){const g=out.find(x=>x.group===sv.group);if(g){g.imb=null;g.service=sv.text;}}
   return out;
+}
+// Delta services where phase-to-ground "imbalance" is normal:
+//  center-tapped (high-leg) delta: two legs ~1/2 of line voltage to ground, the high leg ~0.866 x line voltage
+//  corner-grounded delta: one leg ~0 V to ground, the other two ~line voltage
+function supplyOf(r){
+  const isG=l=>/-\s*(G|GND|GROUND|PE)$/i.test(String(l).trim());
+  const by={};r.steps.forEach(s=>{if(s.func==='V AC'&&typeof s.value==='number')(by[s.group]=by[s.group]||[]).push(s);});
+  const pg=Object.entries(by).find(([g,ss])=>ss.length===3&&ss.every(s=>isG(s.label)));
+  const ll=Object.entries(by).find(([g,ss])=>ss.length===3&&ss.every(s=>!isG(s.label)&&/-/.test(s.label)));
+  if(!pg||!ll)return null;
+  const vll=ll[1].reduce((a,s)=>a+s.value,0)/3;if(vll<50)return null;
+  const leg=s=>String(s.label).split('-')[0].trim(),f=s=>s.value/vll;
+  const ss=[...pg[1]].sort((a,b)=>a.value-b.value),[lo,mid,hi]=ss;
+  const v=s=>`${fmt(s.value)} V`;
+  if(f(lo)>=0.4&&f(lo)<=0.6&&f(mid)>=0.4&&f(mid)<=0.6&&f(hi)>=0.78&&f(hi)<=0.95)
+    return {group:pg[0],kind:'center-tapped',leg:leg(hi),
+      text:`Center-tapped (high-leg) delta: ${leg(hi)} is the high leg (${v(hi)} to ground; ${leg(lo)} ${v(lo)}, ${leg(mid)} ${v(mid)}). Phase-to-ground imbalance does not apply. Feed no 120 V load from ${leg(hi)}.`};
+  if(f(lo)<0.1&&f(mid)>=0.85&&f(mid)<=1.15&&f(hi)>=0.85&&f(hi)<=1.15)
+    return {group:pg[0],kind:'corner-grounded',leg:leg(lo),
+      text:`Corner-grounded delta: ${leg(lo)} is the grounded leg (${v(lo)} to ground; ${leg(mid)} ${v(mid)}, ${leg(hi)} ${v(hi)}). Phase-to-ground imbalance does not apply. Check the drive manual for the EMC filter / MOV ground screws on a corner-grounded supply.`};
+  return null;
 }
 const reportOrder=r=>r.steps.map((s,i)=>[s,i]).sort((a,b)=>((a[0].rpos||a[1]+1)-(b[0].rpos||b[1]+1))||a[1]-b[1]).map(x=>x[0]);
 
@@ -402,7 +434,7 @@ function draw(){
       <td class="val"${x.pass===false?' style="color:var(--bad)"':''}>${got?esc(fv(x))+(x.value==='OL'?'':' '+esc(unitOf(x.func)))+pf:(x.status==='skipped'?'skipped':cur?'&#9654;':'')}</td>
       <td><span class="g">${esc(x.func)}</span>${esc(x.t)}${x.status==='by hand'?'<span class="g">by hand</span>':''}${x.status==='typed'?'<span class="g">typed in</span>':''}${x.status==='regen'?'<span class="g">regen - set to 0</span>':''}</td>
       <td>${got||x.status==='skipped'?`<button class="small" data-retake="${i}">Retake</button>`:''}</td></tr>`;}).join('');
-  $('grps').innerHTML=groups(R).map(g=>`<div>${esc(g.group)}: avg ${g.avg??'-'} ${esc(g.unit)}${g.imb!=null?`, imbalance <b>${g.imb}%</b>`:''}</div>`).join('');
+  $('grps').innerHTML=groups(R).map(g=>g.service?`<div style="border-color:var(--amber)"><b>${esc(g.group)}:</b> ${esc(g.service)}</div>`:`<div>${esc(g.group)}: avg ${g.avg??'-'} ${esc(g.unit)}${g.imb!=null?`, imbalance <b>${g.imb}%</b>`:''}</div>`).join('');
   $('runbtns').style.display=R.done?'none':'flex';$('typebar').style.display=R.done?'none':'flex';
   const cs=R.steps[R.idx];$('bzero').style.display=(!R.done&&cs&&cs.func[0]==='A')?'':'none';
   $('bol').style.display=(!R.done&&cs&&(cs.func==='Diode'||cs.func==='Ohms'||cs.expect==='OL'))?'':'none';
@@ -475,6 +507,7 @@ function reportText(r){
   const fails=r.steps.filter(s=>s.pass===false);
   if(r.steps.some(s=>s.expect))L.push('',fails.length?`${fails.length} reading(s) outside the expected value: ${[...new Set(fails.map(s=>s.group))].join(', ')}`:'All readings taken are within the expected values.');
   if(r.spec.notes&&r.spec.notes.length)L.push('',...r.spec.notes.map(x=>'* '+x));
+  const sv=groups(r).filter(x=>x.service);if(sv.length)L.push('','Supply:',...sv.map(x=>'  '+x.service));
   const gs=groups(r).filter(x=>x.imb!=null);
   if(gs.length){L.push('','Imbalance (largest difference from the average):');gs.forEach(x=>L.push(`  ${x.group}: avg ${x.avg} ${x.unit}, ${x.imb}%`));}
   return L.join('\n');
@@ -490,18 +523,57 @@ function reportCSV(r){
       s.value!=null?fv(s):'',s.value==='OL'?'':unitOf(s.func),s.pass===true?'PASS':s.pass===false?'FAIL':'',s.t,s.status||'not taken']);
     else rows.push([s.group,s.report||s.label,s.value!=null?fv(s):'',unitOf(s.func),s.func,s.t,s.status||'not taken',s.report?s.label:'']);});
   if(wk&&r.spec.notes&&r.spec.notes.length){rows.push([]);r.spec.notes.forEach(x=>rows.push(['* '+x]));}
+  const sv=groups(r).filter(x=>x.service);if(sv.length){rows.push([]);sv.forEach(x=>rows.push(['Supply',x.service]));}
   const gs=groups(r).filter(x=>x.imb!=null);if(gs.length){rows.push([]);rows.push(['Group','Average','Unit','Imbalance (%)']);gs.forEach(x=>rows.push([x.group,x.avg,x.unit,x.imb]));}
   const j=r.job||{};
   return [`ACES Start-Up Readings - ${r.spec.name}`,`${new Date(r.started).toLocaleString('en-US')}`,[j.site,j.equip,j.model,j.serial,j.soft?'software '+j.soft:'',j.tech?'technician '+j.tech:''].filter(Boolean).join(' / '),'']
     .map(q).join('\n')+'\n'+rows.map(x=>x.map(q).join(',')).join('\n');
 }
+
+// ------------------------------------------------------------ PDF (small built-in writer: Letter page, Courier text, works offline)
+const PDFMAP={'\u2019':0x92,'\u2018':0x91,'\u201c':0x93,'\u201d':0x94,'\u2013':0x96,'\u2014':0x97,'\u2022':0x95,'\u00b5':0xB5,'\u00b0':0xB0,'\u00b1':0xB1,'\u00e9':0xE9};
+function pdfStr(t){let o='';for(const ch of String(t)){let c=ch.codePointAt(0);
+  if(ch==='\u03a9'){o+='ohm';continue;}if(ch==='\u25b6'||ch==='\u2192'){o+='>';continue;}
+  if(PDFMAP[ch])c=PDFMAP[ch];else if(c>255)c=63;
+  const x=String.fromCharCode(c);o+=(x==='('||x===')'||x==='\\')?'\\'+x:x;}return o;}
+function makePDF(title,lines){
+  const W=612,H=792,M=50,FS=9.5,LD=12,COLS=Math.floor((W-2*M)/(FS*0.6));
+  const wrapped=[];for(const l of lines){let s=String(l??'');if(s.length<=COLS){wrapped.push(s);continue;}
+    const ind=(/^\s*/.exec(s)[0]).length+2;while(s.length>COLS){let k=s.lastIndexOf(' ',COLS);if(k<=ind)k=COLS;wrapped.push(s.slice(0,k));s=' '.repeat(ind)+s.slice(k).trimStart();}wrapped.push(s);}
+  const per=Math.floor((H-2*M-48)/LD),pages=[];for(let i=0;i<wrapped.length;i+=per)pages.push(wrapped.slice(i,i+per));if(!pages.length)pages.push([]);
+  const now=new Date(),stampTxt=`Printed ${now.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})} ${now.toTimeString().slice(0,5)} - ACES Start-Up app ${VERSION}`;
+  const objs=[];const add=s=>{objs.push(s);return objs.length;};
+  const fR=add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>');
+  const fB=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const fH=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const pagesId=objs.length+1+pages.length*2;const kids=[];
+  pages.forEach((pl,pi)=>{
+    let c=`BT /F2 13 Tf ${M} ${H-M} Td (${pdfStr('American Control Engineering Service')}) Tj ET\n`;
+    c+=`BT /F3 10 Tf ${M} ${H-M-15} Td (${pdfStr(title)}) Tj ET\n${M} ${H-M-22} m ${W-M} ${H-M-22} l 0.5 w S\n`;
+    c+=`BT /F1 ${FS} Tf ${LD} TL ${M} ${H-M-40} Td\n`;pl.forEach((l,k)=>{c+=(k?'T* ':'')+`(${pdfStr(l)}) Tj\n`;});c+='ET\n';
+    c+=`BT /F3 8 Tf ${M} ${M-20} Td (${pdfStr(stampTxt)}) Tj ET\nBT /F3 8 Tf ${W-M-60} ${M-20} Td (${pdfStr(`Page ${pi+1} of ${pages.length}`)}) Tj ET\n`;
+    const bytes=pdfBytes(c);const cs=add(`<< /Length ${bytes.length} >>\nstream\n${c}endstream`);
+    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${fR} 0 R /F2 ${fB} 0 R /F3 ${fH} 0 R >> >> /Contents ${cs} 0 R >>`));});
+  add(`<< /Type /Pages /Kids [${kids.map(k=>k+' 0 R').join(' ')}] /Count ${kids.length} >>`);
+  const cat=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  const info=add(`<< /Title (${pdfStr(title)}) /Producer (ACES Start-Up app) >>`);
+  let out='%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';const off=[];
+  objs.forEach((o,i)=>{off.push(pdfBytes(out).length);out+=`${i+1} 0 obj\n${o}\nendobj\n`;});
+  const xref=pdfBytes(out).length;
+  out+=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+off.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('');
+  out+=`trailer\n<< /Size ${objs.length+1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Blob([pdfBytes(out)],{type:'application/pdf'});}
+function pdfBytes(s){const b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b;}
+async function shareFile(blob,name){
+  try{const f=new File([blob],name,{type:blob.type});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();}
 function fileName(r){const d=new Date(r.started),p=n=>String(n).padStart(2,'0');
   return `${(r.job&&r.job.site||'Startup').replace(/[^A-Za-z0-9 _-]+/g,'').trim().replace(/ +/g,'_')}_${r.spec.name.replace(/[^A-Za-z0-9]+/g,'_')}_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;}
 function drawHist(){
   $('hist').innerHTML=HIST.length?HIST.map((r,i)=>{const d=new Date(r.started);const n=r.steps.filter(s=>s.value!=null).length;
     return `<div class="hist"><h3>${esc(r.spec.name)}</h3><div class="note">${esc(d.toLocaleString('en-US'))} - ${n} of ${r.steps.length} readings${r.job&&r.job.site?' - '+esc(r.job.site):''}</div>
       <pre>${esc(reportText(r))}</pre>
-      <div class="bar"><button class="primary" data-copy="${i}">Copy text</button><button data-share="${i}">Share CSV</button><button data-del="${i}">Delete</button></div></div>`;}).join('')
+      <div class="bar"><button class="primary" data-copy="${i}">Copy text</button><button data-share="${i}">Share CSV</button><button data-pdf="${i}">PDF</button><button data-del="${i}">Delete</button></div></div>`;}).join('')
     :'<p class="note">Finished start-ups show up here, in the Yaskawa report order.</p>';
 }
 $('hist').addEventListener('click',async e=>{
@@ -513,6 +585,7 @@ $('hist').addEventListener('click',async e=>{
     try{const f=new File([csv],name,{type:'text/csv'});
       if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();}
+  if(b.dataset.pdf!==undefined){const r=HIST[+b.dataset.pdf];await shareFile(makePDF(r.spec.name,reportText(r).split('\n')),fileName(r).replace(/\.csv$/,'.pdf'));}
   if(b.dataset.del!==undefined&&confirm('Delete this start-up?')){HIST.splice(+b.dataset.del,1);store.set('aces_history',HIST);drawHist();}
 });
 
@@ -834,6 +907,8 @@ $('sshare').onclick=async()=>{
   const d=new Date(),p=n=>String(n).padStart(2,'0'),name=`Single_readings_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;
   try{const f=new File([csv],name,{type:'text/csv'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return;}}catch(x){if(x&&x.name==='AbortError')return;}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();};
+$('spdf').onclick=()=>{if(!SL.length)return;const d=new Date(),p=n=>String(n).padStart(2,'0');
+  shareFile(makePDF('Single readings',singleText().split('\n')),`Single_readings_${String(d.getFullYear()).slice(2)}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.pdf`);};
 $('sclear').onclick=()=>{if(SL.length&&confirm('Clear all single readings? Share or copy them first if you need them.')){SL=[];store.set('aces_single',SL);drawSingle();$('shint').textContent='';}};
 drawSingle();
 
@@ -945,11 +1020,18 @@ async function pdraw(){
    <table><tr><th>Parameter</th><th>Value</th><th>Default</th></tr>${m.rows.map(r=>`<tr><td><b>${esc(r.no)}</b><span class="g">${esc(r.name)}</span></td><td class="val">${esc(r.val)} <small>${esc(r.unit)}</small></td><td>${esc(r.def)}</td></tr>`).join('')||'<tr><td colspan="3">Everything is at factory default.</td></tr>'}</table>
    ${m.unk.length?`<details style="margin-top:10px"><summary>Size-dependent parameters (${m.unk.length}) - default for this size not on file</summary><table>${m.unk.map(u=>`<tr><td><b>${esc(u.no)}</b><span class="g">${esc(u.name)}</span></td><td class="val">${esc(u.val)} <small>${esc(u.unit)}</small></td></tr>`).join('')}</table></details>`:''}
    ${s.mon.length?`<details style="margin-top:10px"><summary>Monitors at read time</summary><table>${s.mon.map(([k,v])=>`<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></details>`:''}
-   <div class="bar"><button id="pcsv" class="primary">Share modified CSV</button><button id="pall">Share all parameters CSV</button><button id="pload">Share loader file</button></div>
+   <div class="bar"><button id="pcsv" class="primary">Share modified CSV</button><button id="pall">Share all parameters CSV</button><button id="pload">Share loader file</button><button id="ppdf">PDF</button></div>
    <p class="note">The loader file is for the ACES VFD Dashboard on the Surface, which writes it to a drive over RS-485 or Ethernet.</p></div>`;
   $('pcsv').onclick=()=>pshare(pfname(s,'modified','csv'),pmodCSV(s,m),'text/csv');
   $('pall').onclick=()=>pshare(pfname(s,'all_params','csv'),pallCSV(s,T,m),'text/csv');
-  $('pload').onclick=()=>pshare(pfname(s,'loader','json'),ploader(s,m),'application/json');}
+  $('pload').onclick=()=>pshare(pfname(s,'loader','json'),ploader(s,m),'application/json');
+  $('ppdf').onclick=()=>{const L=phead(s,'').slice(1).map(r=>r[0]);L.push(`${Object.keys(s.vals).length} parameters read, ${s.refused.length} not readable, ${m.rows.length} modified`,'');
+    L.push('Param   Value              Default        Name');
+    m.rows.forEach(r=>L.push(`${r.no.padEnd(7)} ${(r.val+' '+r.unit).trim().padEnd(18)} ${String(r.def).padEnd(14)} ${r.name}`));
+    if(!m.rows.length)L.push('Everything is at factory default.');
+    if(m.unk.length){L.push('','Size-dependent (default for this size not on file):');m.unk.forEach(r=>L.push(`${r.no.padEnd(7)} ${(r.val+' '+r.unit).trim().padEnd(18)} ${''.padEnd(14)} ${r.name}`));}
+    if(s.mon.length){L.push('','Monitors at read time:');s.mon.forEach(([k,v])=>L.push(`  ${String(k).padEnd(22)} ${v}`));}
+    shareFile(makePDF('Modified parameters (differ from the factory default)',L),pfname(s,'modified','pdf'));};}
 function drawPsets(){
   $('psets').innerHTML=PS.length?PS.map((s,i)=>{const d=new Date(s.t);return `<div class="hist"><b>${esc(s.name||s.drive)}</b><div class="note">${esc(longDate(d))} ${d.toTimeString().slice(0,5)} &nbsp;·&nbsp; ${esc(PFAMS[s.fam])} &nbsp;·&nbsp; ${Object.keys(s.vals).length} read</div>
     <div class="bar"><button class="small" data-pv="${i}">Open</button><button class="small danger" data-pd="${i}">Delete</button></div></div>`;}).join(''):'<p class="note">None yet.</p>';
