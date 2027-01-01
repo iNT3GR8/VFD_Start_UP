@@ -199,7 +199,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.8.0';
+const VERSION='1.8.2';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -672,7 +672,7 @@ function yParse(){
     if(fn&0x80)n=5;else if(D.fr==='rtu03')n=3+D.buf[2]+2;else n=6+2*D.expect+2;
     if(D.buf.length<n)return;
     const f=D.buf.splice(0,n),ok=crc16(f.slice(0,-2))===(f[n-2]|f[n-1]<<8);
-    if(!ok){D.buf=[];return;}
+    if(!ok){if(D.link==='usb')ulog('!','bad CRC - answer damaged');D.buf=[];return;}
     if(D.wait){const w=D.wait;D.wait=null;w(fn&0x80?'err':(D.fr==='rtu03'?f.slice(3,-2):f.slice(6,-2)));}
     return;
   }
@@ -821,8 +821,10 @@ async function usbAttach(dev){
     const r=await yRead([0x0508],700);
     if(r){D.connected=true;ulog('*','answered: '+lbl);store.set('aces_usbway',lbl);driveEvent('USB: drive answered ('+lbl+')');await driveIdent();return;}
   }
-  D.connected=false;setDConn('No answer','wait');
-  $('derr').textContent='The USB port opened but the drive did not answer any of the ways the app knows. Open "USB log", tap Copy USB log and send it to Claude.';
+  D.connected=false;setDConn('No answer - retrying','wait');
+  $('derr').textContent='The USB port opened but the drive did not answer. The app keeps trying every 5 s. If it never connects, open "USB log", tap Copy USB log and send it to Claude.';
+  driveEvent('USB: no answer - retrying every 5 s');
+  setTimeout(async()=>{if(!D.want||D.link!=='usb'||D.connected)return;const d=D.usb;D.usb=null;try{d&&await d.close();}catch(e){}usbRetry();},5000);
   $('dusbdbg').open=true;$('dusblog').textContent=ULOG.slice(-80).join('\n');
 }
 function usbGone(){
@@ -872,7 +874,7 @@ async function drivePoll(){
     if(!D.connected){await new Promise(r=>setTimeout(r,500));continue;}
     const r=await yRead([0x0020,0x0023,0x0026,0x003F,0x0045,0x0046,0x0047,0x0048,0x0049,0x004A,0x004B,0x0080]);
     const now=Date.now()/1000;
-    if(!r){if(++D.miss===3){driveEvent('Drive not answering');$('dstate').textContent='NO ANSWER';}continue;}
+    if(!r){if(D.link==='usb')ulog('!','no answer to poll');if(++D.miss===3){driveEvent('Drive not answering');$('dstate').textContent='NO ANSWER';}continue;}
     if(D.miss>=3)driveEvent('Drive answering again');D.miss=0;
     let press=null,psp=null;const P=D.press;
     if(P.src!=='off'&&Date.now()>=(D.pressRetry||0)){
@@ -1139,7 +1141,7 @@ async function preadAll(){
   PRUN=null;
   if(Object.keys(vals).length<rows.length/2){$('perr').textContent=`Only ${Object.keys(vals).length} of ${rows.length} parameters answered - check the connection and the drive family, then read again.`;return;}
   const model=hex4(vals['o2-04']??D.id.model);
-  const s={t:t0,name:$('pname').value.trim(),drive:D.name||'',fam:f,model,soft:D.id.soft,ampsdp:D.id.dp,vals,refused,mon,job:store.get('aces_job',{})};
+  const s={via:D.link==='usb'?'USB':'the Bluetooth keypad',t:t0,name:$('pname').value.trim(),drive:D.name||'',fam:f,model,soft:D.id.soft,ampsdp:D.id.dp,vals,refused,mon,job:store.get('aces_job',{})};
   PS.unshift(s);PS=PS.slice(0,15);psave();PCUR=s;
   $('pprog').textContent=`Read ${Object.keys(vals).length} parameters in ${Math.round((Date.now()-t0)/1000)} s. Saved on this phone.`;
   pdraw();}
@@ -1147,7 +1149,7 @@ const pq=x=>{x=x==null?'':String(x);return /[",\n]/.test(x)?'"'+x.replace(/"/g,'
 function phead(s,title){const d=new Date(s.t),j=s.job||{};
   return [title,`Drive: ${s.drive}   Table: ${PFAMS[s.fam]}   Model code (o2-04): ${s.model}   Software: ${s.soft}`,
     `Name: ${s.name||''}   Site: ${j.j_site||''}   Equipment: ${j.j_equip||''}   Drive serial: ${j.j_serial||''}`,
-    `Read ${longDate(d)} ${d.toTimeString().slice(0,8)} over the Bluetooth keypad (ACES Start-Up app ${VERSION})`].map(x=>[x]);}
+    `Read ${longDate(d)} ${d.toTimeString().slice(0,8)} over ${s.via||'the Bluetooth keypad'} (ACES Start-Up app ${VERSION})`].map(x=>[x]);}
 function pmodCSV(s,m){const L=phead(s,'Modified parameters (differ from the factory default for this drive size)');
   L.push([`${Object.keys(s.vals).length} parameters read, ${s.refused.length} not readable, ${m.rows.length} modified`],[]);
   L.push(['param','name','address','value','default','unit']);m.rows.forEach(r=>L.push([r.no,r.name,hex4(r.addr)+'h',r.val,r.def,r.unit]));
@@ -1162,7 +1164,7 @@ function pallCSV(s,T,m){const L=phead(s,'All parameters');L.push([],['param','na
 function ploader(s,m){const d=new Date(s.t),j=s.job||{};
   return JSON.stringify({title:`${s.name||s.drive} - phone copy ${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${d.toTimeString().slice(0,5)}`,node:null,serial:j.j_serial||'',model:s.drive,
     family:s.fam,o2_04_expect:s.model,o2_04_reject:[],
-    source:`Read over the Bluetooth keypad with the ACES Start-Up app ${VERSION}, ${longDate(d)} ${d.toTimeString().slice(0,8)}. Modified parameters plus size-dependent values.`,
+    source:`Read over ${s.via||'the Bluetooth keypad'} with the ACES Start-Up app ${VERSION}, ${longDate(d)} ${d.toTimeString().slice(0,8)}. Modified parameters plus size-dependent values.`,
     parameters:[...m.rows,...m.unk].map(r=>({param:r.no,value:r.val})),
     after_load:['Power-cycle the drive if H5 was written.','This copy includes the E2 motor data. On a replacement drive, auto-tune anyway if possible.','Run check again - every line should read ok.']},null,1);}
 function pfname(s,kind,ext){const d=new Date(s.t),p=n=>String(n).padStart(2,'0');
