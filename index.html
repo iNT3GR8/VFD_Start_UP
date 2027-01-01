@@ -79,7 +79,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 <nav><button data-t="read" class="on">Readings</button><button data-t="single">Single</button><button data-t="drive">Drive</button><button data-t="params">Params</button><button data-t="results">Results</button><button data-t="routines">Routines</button></nav>
 <main>
 <section id="read" class="on">
- <div id="nobt" class="unsupported" style="display:none">This browser can't use Bluetooth. On iPhone, open this page in the <b>Bluefy</b> browser (free on the App Store). On Android or Windows, use Chrome or Edge.</div>
+ <div id="nobt" class="unsupported" style="display:none">This browser can't use Bluetooth. On iPhone, open this page in the <b>Bluefy</b> browser (free on the App Store). On Android or Windows, use Chrome or Edge. A drive can still be connected by USB on the Drive tab if this browser supports USB.</div>
  <div class="big"><div><div class="v" id="lv">----</div><div class="f" id="lf">Meter not connected</div></div><div class="f" id="lb"></div></div>
  <div id="setup">
   <div class="row">
@@ -132,8 +132,14 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 </section>
 
 <section id="drive">
- <div class="row" style="align-items:center"><span id="dconn" class="pill" style="flex:0 0 auto">Not connected</span><button id="bdconn" class="primary">Connect drive</button></div>
- <p class="note">Yaskawa GA500 / GA800 / FP605 / HV600 with the Bluetooth LCD keypad. Read only - nothing is written to the drive. Close DriveWizard Mobile first.</p>
+ <div class="row" style="align-items:center"><span id="dconn" class="pill" style="flex:0 0 auto">Not connected</span><button id="bdconn" class="primary">Connect drive</button><button id="bdusb">Connect USB</button></div>
+ <p class="note">Yaskawa GA500 / GA800 / FP605 / HV600 with the Bluetooth LCD keypad, or plugged into the drive's USB port (Android / Kindle: USB-C OTG cable). Read only - nothing is written to the drive. Close DriveWizard first.</p>
+ <div class="row" id="dusbrow" style="display:none">
+  <div><label for="dusbfam">USB drive type</label><select id="dusbfam"><option>GA500</option><option>GA800</option><option>FP605</option><option>HV600</option></select></div>
+  <div><label for="dusbauto">Reconnect on open</label><select id="dusbauto"><option value="1">Yes - connect USB when the app opens</option><option value="0">No</option></select></div>
+ </div>
+ <details id="dusbdbg" style="display:none"><summary>USB log</summary><pre id="dusblog" style="font-size:11px;white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
+  <div class="bar"><button id="dusbcopy">Copy USB log</button></div></details>
  <div class="note" id="did"></div>
  <div class="dstate" id="dstate">-</div>
  <div class="err" id="dfault"></div>
@@ -158,7 +164,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 </section>
 
 <section id="params">
- <p class="note">Reads every parameter through the Bluetooth keypad (connect on the Drive tab first) and lists the ones that differ from the factory default for this drive size. Read only - nothing is written to the drive. Live monitoring pauses while it reads.</p>
+ <p class="note">Reads every parameter through the Bluetooth keypad or USB (connect on the Drive tab first) and lists the ones that differ from the factory default for this drive size. Read only - nothing is written to the drive. Live monitoring pauses while it reads.</p>
  <div class="row">
   <div><label for="pfam">Drive family</label><select id="pfam"><option value="auto">Auto (from keypad name)</option><option value="ga800">GA800 / GA700</option><option value="ga500">GA500</option><option value="fp605">FP605</option><option value="iqpump605">iQpump605</option></select></div>
   <div><label for="pname">Name</label><input id="pname" placeholder="Line B godet 3"></div>
@@ -193,7 +199,7 @@ pre{white-space:pre-wrap;background:var(--tile);border:1px solid var(--line);bor
 
 <script>
 {
-const VERSION='1.7.5';
+const VERSION='1.8.0';
 const SVC='b6981800-7562-11e2-b50d-00163e46f8fe';
 const DISPLAY='b6982901-7562-11e2-b50d-00163e46f8fe';
 const STATUS='b698290f-7562-11e2-b50d-00163e46f8fe';
@@ -649,11 +655,27 @@ function yFrame(addrs){
   const c=crc16(inner);return new Uint8Array([0x01,inner.length+2,...inner,c&255,c>>8]);
 }
 const s16=x=>x>=32768?x-65536:x;
-const D={dev:null,rx:null,tx:null,want:false,connected:false,buf:[],wait:null,id:null,last:null,miss:0,prev:null,fault:'',busy:false,
+const D={link:'ble',name:'',usb:null,ep:null,fr:'wrap',slave:1,expect:0,dev:null,rx:null,tx:null,want:false,connected:false,buf:[],wait:null,id:null,last:null,miss:0,prev:null,fault:'',busy:false,
          dp:store.get('aces_drive_dp','auto')};
 
 function yOnData(e){
   const v=e.target.value;for(let i=0;i<v.byteLength;i++)D.buf.push(v.getUint8(i));
+  yParse();
+}
+function yFeed(b){for(const x of b)D.buf.push(x);yParse();}
+function yParse(){
+  if(D.fr!=='wrap'){               // Modbus RTU style answers: slave, function, ..., CRC (CRC over the whole frame)
+    const sl=D.fr==='rtu67'?1:D.slave;
+    while(D.buf.length&&D.buf[0]!==sl)D.buf.shift();
+    if(D.buf.length<5)return;
+    const fn=D.buf[1];let n;
+    if(fn&0x80)n=5;else if(D.fr==='rtu03')n=3+D.buf[2]+2;else n=6+2*D.expect+2;
+    if(D.buf.length<n)return;
+    const f=D.buf.splice(0,n),ok=crc16(f.slice(0,-2))===(f[n-2]|f[n-1]<<8);
+    if(!ok){D.buf=[];return;}
+    if(D.wait){const w=D.wait;D.wait=null;w(fn&0x80?'err':(D.fr==='rtu03'?f.slice(3,-2):f.slice(6,-2)));}
+    return;
+  }
   while(D.buf.length>=2&&D.buf[0]===1&&D.buf.length>=2+D.buf[1]){
     const n=2+D.buf[1],f=D.buf.splice(0,n);
     const ok=crc16(f.slice(2,-2))===(f[n-2]|f[n-1]<<8);
@@ -661,16 +683,36 @@ function yOnData(e){
   }
   if(D.buf.length&&D.buf[0]!==1)D.buf=[];
 }
+async function ySend(msg){
+  if(D.link==='usb'){ulog('>',msg);const r=await D.usb.transferOut(D.ep.o,msg);if(r.status!=='ok')throw new Error('USB '+r.status);return;}
+  D.tx.writeValueWithoutResponse?await D.tx.writeValueWithoutResponse(msg):await D.tx.writeValue(msg);
+}
+function yXfer(msg,ms,expect){
+  return new Promise(async(res)=>{
+    D.buf=[];D.expect=expect;
+    const t=setTimeout(()=>{D.wait=null;res(null);},ms);
+    D.wait=d=>{clearTimeout(t);res(d);};
+    try{await ySend(msg);}catch(e){clearTimeout(t);D.wait=null;res(null);}
+  });
+}
+const rtu=a=>{const c=crc16(a);return new Uint8Array([...a,c&255,c>>8]);};
 async function yRead(addrs,ms=1500){
   const out=[];
+  if(D.fr==='rtu03'){                                      // standard read holding registers, contiguous runs of up to 16
+    for(let i=0;i<addrs.length;){
+      let n=1;while(i+n<addrs.length&&n<16&&addrs[i+n]===addrs[i]+n)n++;
+      const a=addrs[i],data=await yXfer(rtu([D.slave,0x03,a>>8,a&255,0,n]),ms,n);
+      if(!data||data==='err'||data.length<2*n)return null;
+      for(let k=0;k<n;k++)out.push(data[2*k]<<8|data[2*k+1]);
+      i+=n;
+    }
+    return out;
+  }
   for(let i=0;i<addrs.length;i+=4){                       // 4 addresses per request = one 20-byte write
-    const part=addrs.slice(i,i+4),msg=yFrame(part);
-    const data=await new Promise(async(res)=>{
-      const t=setTimeout(()=>{D.wait=null;res(null);},ms);
-      D.wait=d=>{clearTimeout(t);res(d);};
-      try{D.tx.writeValueWithoutResponse?await D.tx.writeValueWithoutResponse(msg):await D.tx.writeValue(msg);}catch(e){clearTimeout(t);D.wait=null;res(null);}
-    });
-    if(!data||data.length<2*part.length)return null;
+    const part=addrs.slice(i,i+4);
+    let msg=yFrame(part);if(D.fr==='rtu67')msg=rtu([...msg.slice(2,-2)]);
+    const data=await yXfer(msg,ms,part.length);
+    if(!data||data==='err'||data.length<2*part.length)return null;
     for(let k=0;k<part.length;k++)out.push(data[2*k]<<8|data[2*k+1]);
   }
   return out;
@@ -684,7 +726,8 @@ async function driveConnect(){
       D.dev=await navigator.bluetooth.requestDevice({filters:YNAMES.map(n=>({namePrefix:n+'_'})),optionalServices:[YSVC]});
       D.dev.addEventListener('gattserverdisconnected',driveGone);
     }
-    D.want=true;await driveAttach();keepAwake();
+    if(D.link==='usb'&&D.want)await usbDisconnect();
+    D.link='ble';D.fr='wrap';D.name=D.dev.name||'';D.want=true;await driveAttach();keepAwake();
   }catch(e){if(e&&e.name!=='NotFoundError')$('derr').textContent='Bluetooth: '+(e.message||e);setDConn('Not connected');}
 }
 async function driveAttach(){
@@ -693,14 +736,17 @@ async function driveAttach(){
   D.rx=await svc.getCharacteristic(YRX);D.tx=await svc.getCharacteristic(YTX);
   D.rx.addEventListener('characteristicvaluechanged',yOnData);await D.rx.startNotifications();
   D.buf=[];D.connected=true;D.miss=0;
+  await driveIdent();
+}
+async function driveIdent(){
   // identify + scaling (read once): o2-04 model code, o1-03 units, E1-04 max Hz, E2-01 FLA, E1-01 input V, software
   const r=await yRead([0x0508,0x0502,0x0303,0x030E,0x0300,0x004D]);
   if(!r){setDConn('No answer','wait');$('derr').textContent='The keypad connected but the drive did not answer. Is DriveWizard Mobile closed?';return;}
   const [model,o103,e104,e201,e101,soft]=r;
-  const auto=/^GA8|^GA7/.test(D.dev.name||'')?((model>=0x90&&model<=0x9A)?2:1):2;
+  const auto=/^GA8|^GA7/.test(D.name)?((model>=0x90&&model<=0x9A)?2:1):2;
   const dp=D.dp==='auto'?auto:+D.dp;
-  D.id={name:(D.dev.name||'').replace('_',' '),model,o103,e104:e104/10,fla:e201/10**dp,e101,soft,dp,auto,pkw:dp===1?0.1:0.01};
-  setDConn((D.dev.name||'Drive').split('_')[0],'on');$('bdconn').textContent='Disconnect';
+  D.id={name:D.name.replace('_',' ')+(D.link==='usb'?' (USB)':''),model,o103,e104:e104/10,fla:e201/10**dp,e101,soft,dp,auto,pkw:dp===1?0.1:0.01};
+  setDConn((D.name||'Drive').split('_')[0]+(D.link==='usb'?' USB':''),'on');(D.link==='usb'?$('bdusb'):$('bdconn')).textContent='Disconnect';
   drawDriveId();if(!D.busy)drivePoll();
 }
 function driveGone(){
@@ -710,7 +756,102 @@ function driveGone(){
   setTimeout(async function retry(){if(!D.want||D.connected)return;try{await driveAttach();driveEvent('Drive keypad reconnected');}catch(e){setTimeout(retry,3000);}},1500);
 }
 function driveDisconnect(){D.want=false;try{D.dev&&D.dev.gatt.disconnect();}catch(e){}D.connected=false;setDConn('Not connected');$('bdconn').textContent='Connect drive';}
-$('bdconn').onclick=()=>D.want?driveDisconnect():driveConnect();
+$('bdconn').onclick=()=>D.want&&D.link==='ble'?driveDisconnect():driveConnect();
+
+// ---------- USB (Android / Kindle: drive USB port through a USB-C OTG cable) ----------
+let ULOG=[];
+const hx=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
+function ulog(dir,b){ULOG.push(new Date().toTimeString().slice(0,8)+' '+dir+' '+(typeof b==='string'?b:hx(b)));if(ULOG.length>300)ULOG.splice(0,ULOG.length-300);
+  if($('dusbdbg').open)$('dusblog').textContent=ULOG.slice(-80).join('\n');}
+$('dusbdbg').ontoggle=()=>{$('dusblog').textContent=ULOG.slice(-80).join('\n');};
+$('dusbcopy').onclick=async()=>{const t=`ACES start-up app ${VERSION} USB log\n${navigator.userAgent}\n`+ULOG.join('\n');
+  try{await navigator.clipboard.writeText(t);$('dusbcopy').textContent='Copied';}catch(e){shareFile(new Blob([t],{type:'text/plain'}),'usb-log.txt');}
+  setTimeout(()=>$('dusbcopy').textContent='Copy USB log',1500);};
+$('dusbfam').value=store.get('aces_usbfam','GA500');$('dusbauto').value=store.get('aces_usbauto','1');
+$('dusbfam').onchange=()=>{store.set('aces_usbfam',$('dusbfam').value);if(D.link==='usb'){D.name=$('dusbfam').value;if(D.id){D.id.name=D.name+' (USB)';drawDriveId();}}};
+$('dusbauto').onchange=()=>store.set('aces_usbauto',$('dusbauto').value);
+function usbShow(){$('dusbrow').style.display='';$('dusbdbg').style.display='';}
+async function usbConnect(){
+  $('derr').textContent='';usbShow();
+  if(!navigator.usb){$('derr').textContent='This browser cannot use USB devices (no WebUSB). On a Kindle Fire or Android tablet, use Chrome.';return;}
+  let dev;
+  try{dev=await navigator.usb.requestDevice({filters:[]});}catch(e){if(e&&e.name!=='NotFoundError')$('derr').textContent='USB: '+(e.message||e);return;}
+  if(D.want&&D.link==='ble')driveDisconnect();
+  D.want=true;D.link='usb';store.set('aces_link','usb');keepAwake();
+  try{await usbAttach(dev);}catch(e){$('derr').textContent='USB: '+(e.message||e);ulog('!',String(e.message||e));usbGone();}
+}
+async function usbOpen(dev){
+  ulog('*',`device ${dev.vendorId.toString(16).padStart(4,'0')}:${dev.productId.toString(16).padStart(4,'0')} ${dev.manufacturerName||''} ${dev.productName||''}`);
+  if(!dev.opened)await dev.open();
+  if(dev.configuration===null)await dev.selectConfiguration(1);
+  let data=null,comm=null;
+  for(const itf of dev.configuration.interfaces){
+    const alt=itf.alternate||itf.alternates[0],eps=alt.endpoints;
+    ulog('*',`interface ${itf.interfaceNumber} class ${alt.interfaceClass} eps ${eps.map(e=>e.direction+e.endpointNumber+e.type[0]).join(',')}`);
+    if(alt.interfaceClass===2&&comm===null)comm=itf.interfaceNumber;
+    const i=eps.find(e=>e.type==='bulk'&&e.direction==='in'),o=eps.find(e=>e.type==='bulk'&&e.direction==='out');
+    if(i&&o&&(!data||alt.interfaceClass===10))data={n:itf.interfaceNumber,i:i.endpointNumber,o:o.endpointNumber,ps:i.packetSize||64};
+  }
+  if(!data)throw new Error('the USB device has no serial data channel');
+  if(comm!==null&&comm!==data.n){try{await dev.claimInterface(comm);}catch(e){ulog('!','claim comm: '+e.message);}}
+  await dev.claimInterface(data.n);
+  const ci=comm!==null?comm:data.n;
+  try{await dev.controlTransferOut({requestType:'class',recipient:'interface',request:0x20,value:0,index:ci},new Uint8Array([0x80,0x25,0,0,0,0,8]));}catch(e){}  // 9600 8N1
+  try{await dev.controlTransferOut({requestType:'class',recipient:'interface',request:0x22,value:3,index:ci});}catch(e){}        // DTR + RTS on
+  D.usb=dev;D.ep=data;usbReadLoop(dev);
+}
+async function usbReadLoop(dev){
+  while(D.usb===dev){
+    try{
+      const r=await dev.transferIn(D.ep.i,Math.max(64,D.ep.ps));
+      if(r.status==='stall'){await dev.clearHalt('in',D.ep.i);continue;}
+      if(r.data&&r.data.byteLength){const b=new Uint8Array(r.data.buffer,r.data.byteOffset,r.data.byteLength);ulog('<',b);yFeed(b);}
+    }catch(e){if(D.usb===dev){ulog('!','read: '+(e.message||e));usbGone();}return;}
+  }
+}
+// the ways the drive might talk on USB; the first one that answers is kept for this drive
+const UWAYS=[['wrap',1,'keypad framing'],['rtu67',1,'MEMOBUS 67h'],['rtu03',0x1F,'Modbus 03h addr 1F'],['rtu03',1,'Modbus 03h addr 01']];
+async function usbAttach(dev){
+  setDConn('Connecting USB...','wait');
+  await usbOpen(dev);
+  D.name=$('dusbfam').value;D.miss=0;
+  const pref=store.get('aces_usbway',null),order=UWAYS.slice().sort((a,b)=>(pref===b[2])-(pref===a[2]));
+  for(const [fr,sl,lbl] of order){
+    D.fr=fr;D.slave=sl;ulog('*','trying '+lbl);
+    const r=await yRead([0x0508],700);
+    if(r){D.connected=true;ulog('*','answered: '+lbl);store.set('aces_usbway',lbl);driveEvent('USB: drive answered ('+lbl+')');await driveIdent();return;}
+  }
+  D.connected=false;setDConn('No answer','wait');
+  $('derr').textContent='The USB port opened but the drive did not answer any of the ways the app knows. Open "USB log", tap Copy USB log and send it to Claude.';
+  $('dusbdbg').open=true;$('dusblog').textContent=ULOG.slice(-80).join('\n');
+}
+function usbGone(){
+  const was=D.usb;D.usb=null;D.connected=false;D.wait&&D.wait(null);
+  try{was&&was.close();}catch(e){}
+  if(!D.want||D.link!=='usb'){setDConn('Not connected');return;}
+  setDConn('Waiting for USB...','wait');driveEvent('USB link lost - waiting for the drive');
+  setTimeout(usbRetry,2000);
+}
+async function usbRetry(){
+  if(!D.want||D.link!=='usb'||D.usb)return;
+  try{const ds=await navigator.usb.getDevices();if(ds.length){await usbAttach(ds[0]);if(D.connected){driveEvent('USB reconnected');return;}}}catch(e){ulog('!','retry: '+(e.message||e));}
+  if(D.usb){const d=D.usb;D.usb=null;try{await d.close();}catch(e){}}
+  setTimeout(usbRetry,3000);
+}
+async function usbDisconnect(){
+  D.want=false;store.set('aces_link','ble');const d=D.usb;D.usb=null;D.connected=false;D.wait&&D.wait(null);
+  try{d&&await d.close();}catch(e){}
+  setDConn('Not connected');$('bdusb').textContent='Connect USB';
+}
+$('bdusb').onclick=()=>D.want&&D.link==='usb'?usbDisconnect():usbConnect();
+if(navigator.usb){
+  navigator.usb.addEventListener('disconnect',e=>{if(e.device===D.usb)usbGone();});
+  navigator.usb.addEventListener('connect',()=>{if(D.want&&D.link==='usb'&&!D.usb)usbRetry();});
+  if(store.get('aces_link','ble')==='usb'&&store.get('aces_usbauto','1')==='1'){
+    usbShow();navigator.usb.getDevices().then(ds=>{if(ds.length){D.want=true;D.link='usb';keepAwake();
+      if(!D.busy)drivePoll();usbAttach(ds[0]).catch(e=>{ulog('!',String(e.message||e));usbGone();});}}).catch(()=>{});
+  }
+}
 $('ddp').value=D.dp;
 D.press=Object.assign({src:'off',span:60,unit:'psi'},store.get('aces_press',{}));
 $('psrc').value=D.press.src;$('pspan').value=D.press.span;$('punit').value=D.press.unit;
@@ -770,7 +911,7 @@ function driveEvent(t){const d=new Date();const s=d.toTimeString().slice(0,8);DE
   $('devents').innerHTML=DEV.map(x=>`<div>${esc(x)}</div>`).join('');if(LOG)LOG.pending.push(t);}
 // U1-11 output terminal bits: GA500 has relay MA-MB-MC and photocoupler outputs P1-C1, P2-C2;
 // GA800 / FP605 / HV600 have relays MA-MB-MC (fault), M1-M2, M3-M4 and MD-ME-MF (same bits as the dashboard driver)
-function outNames(){return /^GA50/.test(D.dev&&D.dev.name||'')?[[0,'MA-MB-MC'],[1,'P1-C1'],[2,'P2-C2']]
+function outNames(){return /^GA50/.test(D.name)?[[0,'MA-MB-MC'],[1,'P1-C1'],[2,'P2-C2']]
   :[[0,'MD-ME-MF'],[1,'M1-M2'],[2,'M3-M4'],[7,'MA-MB-MC']];}
 const outsOn=v=>outNames().filter(([k])=>(v.outs>>k)&1).map(([,n])=>n).join(' ')||'none';
 const DT=v=>[['State',v.state],['Output freq',v.out==null?'-':v.out.toFixed(2)+' Hz'],['Output current',v.amps.toFixed(1)+' A'],['% FLA',v.pct==null?'-':v.pct+' %'],
@@ -946,7 +1087,7 @@ async function ptable(f){if(PT[f])return PT[f];
   const r=await fetch('params/'+f+'.json');if(!r.ok)throw 'parameter table '+f+' not found';
   const j=await r.json();j.rows=j.p.map(a=>({no:a[0],addr:a[1],name:a[2],fmt:a[3],dp:a[4],unit:a[5],signed:a[6],def:a[7]||{},dpm:a[8]||{}}));
   j.sd=new Set(j.size_dependent||[]);return PT[f]=j;}
-function pfamAuto(){const n=(D.dev&&D.dev.name||'').toUpperCase(),s=D.id?+D.id.soft:0;
+function pfamAuto(){const n=(D.name||'').toUpperCase(),s=D.id?+D.id.soft:0;
   if(/^GA50/.test(n))return 'ga500';if(/^GA[78]/.test(n))return 'ga800';
   if(/^FP605/.test(n))return s>=10000?'iqpump605':'fp605';      // iQpump605 runs 1xxxx software on the FP605 platform
   if(/^IQ/.test(n))return 'iqpump605';return null;}
@@ -998,7 +1139,7 @@ async function preadAll(){
   PRUN=null;
   if(Object.keys(vals).length<rows.length/2){$('perr').textContent=`Only ${Object.keys(vals).length} of ${rows.length} parameters answered - check the connection and the drive family, then read again.`;return;}
   const model=hex4(vals['o2-04']??D.id.model);
-  const s={t:t0,name:$('pname').value.trim(),drive:(D.dev&&D.dev.name)||'',fam:f,model,soft:D.id.soft,ampsdp:D.id.dp,vals,refused,mon,job:store.get('aces_job',{})};
+  const s={t:t0,name:$('pname').value.trim(),drive:D.name||'',fam:f,model,soft:D.id.soft,ampsdp:D.id.dp,vals,refused,mon,job:store.get('aces_job',{})};
   PS.unshift(s);PS=PS.slice(0,15);psave();PCUR=s;
   $('pprog').textContent=`Read ${Object.keys(vals).length} parameters in ${Math.round((Date.now()-t0)/1000)} s. Saved on this phone.`;
   pdraw();}
